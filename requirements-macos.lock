@@ -157,7 +157,7 @@ fastmcp-slim==3.4.10
     # via
     #   -c requirements.lock
     #   fastmcp
-filelock==4.2.1
+filelock==4.3.0
     # via
     #   -c requirements.lock
     #   -r requirements.txt
