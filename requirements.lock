@@ -107,7 +107,7 @@ fastmcp==3.4.10
     # via -r requirements.txt
 fastmcp-slim==3.4.10
     # via fastmcp
-filelock==4.2.1
+filelock==4.3.0
     # via
     #   -r requirements.txt
     #   cachecontrol
