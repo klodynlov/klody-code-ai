@@ -55,10 +55,29 @@ def _meteo_json(code=61, tmin=4.2, tmax=11.6, pluie=80, mm=3.4, vent=52):
 # ── RSS ──────────────────────────────────────────────────────────────────────
 
 def test_lire_rss_et_atom():
-    assert br.lire_rss(RSS, 10) == [{"titre": "Titre un", "source": "RCI"},
-                                   {"titre": "Titre deux", "source": "Le Parisien"}]
-    assert br.lire_rss(RSS, 1) == [{"titre": "Titre un", "source": "RCI"}]
-    assert br.lire_rss(ATOM, 5) == [{"titre": "Billet HF", "source": ""}]
+    def court(items):
+        return [{k: i[k] for k in ("titre", "source")} for i in items]
+    assert court(br.lire_rss(RSS, 10)) == [{"titre": "Titre un", "source": "RCI"},
+                                          {"titre": "Titre deux", "source": "Le Parisien"}]
+    assert court(br.lire_rss(RSS, 1)) == [{"titre": "Titre un", "source": "RCI"}]
+    assert br.lire_rss(ATOM, 5) == [{"titre": "Billet HF", "source": "", "lien": "", "resume": ""}]
+
+
+def test_lire_rss_lien_et_chapo():
+    rss = b"""<rss><channel><item><title>T</title><link>https://ex.fr/a</link>
+<description>&lt;p&gt;Un  &lt;b&gt;chap&amp;ocirc;&lt;/b&gt;.&lt;/p&gt;</description></item>
+<item><title>U</title><link>javascript:alert(1)</link></item></channel></rss>"""
+    a, b = br.lire_rss(rss, 5)
+    assert a["lien"] == "https://ex.fr/a" and a["resume"] == "Un chap\u00f4 ."
+    assert b["lien"] == ""                                    # lien non https : jeté
+    atom = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>B</title>
+<link href="https://hf.co/b"/><summary>R</summary></entry></feed>"""
+    assert br.lire_rss(atom, 5) == [{"titre": "B", "source": "", "lien": "https://hf.co/b",
+                                     "resume": "R"}]
+    assert len(br.texte_brut("x" * 999)) == br.RESUME_MAX
+    hn = "<p>Article URL: <a href='https://x'>https://x</a></p><p>Points: 543</p><p># Comments: 200</p>"
+    assert br.texte_brut(hn) == "543 points, 200 commentaires sur Hacker News"
+    assert br.texte_brut("Article URL: https://x") == ""
 
 
 def test_lire_rss_n_expanse_pas_d_entite_externe():
@@ -243,6 +262,53 @@ def test_revue_repli_sans_modele_et_sources_muettes():
     assert txt.startswith("🌍 France & monde\n• Fait du jour")
     assert "🌴 Martinique\n• Titre un" in txt
     assert txt.endswith("(sources muettes : Le Monde, Hacker News)")
+
+
+def test_revue_consignes_exigent_la_fidelite():
+    # Vécu le 2026-12-08 : « des pirates ont exploité » rendu « Amazon déploie ».
+    for c in (br.CONSIGNE_REVUE, br.CONSIGNE_MIDI, br.CONSIGNE_SOIR):
+        assert "garde qui fait quoi" in c and "n'ajoute aucun fait" in c
+
+
+def test_revue_garde_les_articles_bruts(reg):
+    br.revue_de_presse(_get_flux(), None, garder=br.garde_titres(reg, 1000.0, "soir"))
+    d = json.loads(reg.meta(pr.CLE_TITRES))
+    assert d["ts"] == 1000.0 and d["moment"] == "soir"
+    assert [i["titre"] for i in d["rubriques"]["Martinique"]] == ["Titre un"]
+    assert {"source": "Hugging Face", "titre": "Billet HF", "lien": "", "resume": ""} \
+        in d["rubriques"]["Tech & IA"]
+
+
+def test_revue_part_meme_si_la_garde_echoue():
+    def boum(_):
+        raise OSError("disque plein")
+    assert "Fait du jour" in br.revue_de_presse(_get_flux(), None, garder=boum)
+
+
+def test_revue_tout_en_panne_ne_remplace_pas_les_titres_gardes(reg):
+    reg.poser_meta(pr.CLE_TITRES, "avant")
+
+    def muet(url):
+        raise OSError("réseau")
+    br.revue_de_presse(muet, None, garder=br.garde_titres(reg, 1.0, "matin"))
+    assert reg.meta(pr.CLE_TITRES) == "avant"
+
+
+def test_sigles_inventes():
+    titres = "[Ars Technica] NSA advises transition\n[Le Monde] EPR2 : huit réacteurs, l'EU suit"
+    assert br.sigles_inventes("• L'ANSSI conseille une transition", titres) == ["ANSSI"]
+    assert br.sigles_inventes("• La NSA conseille ; l'UE et l'IA suivent ; EPR2", titres) == []
+
+
+def test_revue_reessaie_une_fois_sur_sigle_invente():
+    vus = []
+
+    def resumer(consigne, donnees):
+        vus.append(consigne)
+        return "💻 Tech & IA\n• L'ANSSI parle" if len(vus) == 1 else "💻 Tech & IA\n• Billet HF"
+
+    assert br.revue_de_presse(_get_flux(), resumer) == "💻 Tech & IA\n• Billet HF"
+    assert len(vus) == 2 and "absents des titres : ANSSI" in vus[1]
 
 
 def test_revue_synthese_en_panne_repli():
