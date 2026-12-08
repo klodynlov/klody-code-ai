@@ -550,7 +550,7 @@ def test_demande_au_regime_imessage_outil_hors_liste_blanche_refuse(client, monk
     assert orch._pinned_model == "brain"
     assert orch._context_routing_enabled is False and orch._active_tools is None
     assert [t["function"]["name"] for t in orch.tools] == ["read_file", "programmer_rappel",
-                                                           "noter"]
+                                                           "noter", "titres_briefing"]
     # …et la liste blanche REVÉRIFIÉE à l'exécution, même pour un outil caché.
     assert orch.resultats["run_applescript"] == im.REFUS
     assert orch.resultats["web_search"] == im.REFUS
