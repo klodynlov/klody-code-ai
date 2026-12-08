@@ -47,7 +47,15 @@ from typing import Any
 
 import config
 from canaux.briefing import http_get
-from canaux.proactif import JOURS, REQUETE_MAILS, GmailMCP, Registre, formater_moment, outils_locaux
+from canaux.proactif import (
+    JOURS,
+    REQUETE_MAILS,
+    GmailMCP,
+    Registre,
+    formater_moment,
+    indice_revue,
+    outils_locaux,
+)
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -93,8 +101,9 @@ def fabrique_runner(session: str, bloques: list[str]) -> Callable[[str], str]:
     """
     from canaux.imessage import make_agent_runner
 
-    return make_agent_runner(config.MEMORY_DIR, outils_locaux(_registre()),
-                             session=session, bloques=bloques)
+    registre = _registre()
+    return make_agent_runner(config.MEMORY_DIR, outils_locaux(registre),
+                             session=session, bloques=bloques, indice=indice_revue(registre))
 
 
 def _registre() -> Registre:

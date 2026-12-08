@@ -69,6 +69,7 @@ from canaux.proactif import (
     client_llm,
     construire_moteur,
     contexte_date,
+    indice_revue,
     outils_locaux,
     resumeur_llm,
 )
@@ -79,6 +80,8 @@ logger = logging.getLogger("klody.imessage")
 CHAT_DB = Path.home() / "Library/Messages/chat.db"
 BOT_MARK = "🤖 "  # toute réponse commence par ça → jamais retraitée (anti-boucle)
 MAX_REPLY = 1500
+MAX_MESSAGES = 3           # une réponse longue part en plusieurs messages, pas plus
+SUITE_COUPEE = "\n(… suite coupée : redemande la partie qui manque)"
 POLL_S = 3.0
 ATTENTE_ACCES_S = 60.0  # chat.db refusé (TCC) : on réessaie sans boucler launchd
 FENETRE_DOUBLON_S = 60.0
@@ -303,7 +306,8 @@ def make_agent_runner(memory_dir: Path,
                       horloge: Callable[[], float] = time.time,
                       session: str = "imessage",
                       bloques: list[str] | None = None,
-                      confirmations: Confirmations | None = None) -> Callable[[str], str]:
+                      confirmations: Confirmations | None = None,
+                      indice: Callable[[str], str] | None = None) -> Callable[[str], str]:
     """Charge l'orchestrateur KlodyAI ; renvoie ``requête → réponse texte``.
 
     La date du jour précède la requête : sans elle, « demain 9 h » n'a pas de
@@ -314,6 +318,9 @@ def make_agent_runner(memory_dir: Path,
     montre (``api/montre.py``) a la sienne : deux processus (canal, API) qui
     réécrivent le même fichier se marcheraient dessus. ``bloques`` : où consigner
     les outils refusés (journal d'audit de l'appelant).
+
+    ``indice`` : ``requête → ligne de contexte`` ajoutée au tour (vide = rien),
+    p. ex. ``indice_revue`` — un nom de la revue de presse du jour dans le message.
     """
     from agent.approval import requires_approval
     from agent.memory import ConversationMemory
@@ -330,7 +337,8 @@ def make_agent_runner(memory_dir: Path,
         if confirmations is not None:
             confirmations.debut_tour()
         try:
-            orch.run(f"{contexte_date(horloge())}\n{query}")
+            plus = indice(query) if indice is not None else ""
+            orch.run(f"{contexte_date(horloge())}\n{plus + chr(10) if plus else ''}{query}")
         finally:
             orch.close()
         last = next((m["content"] for m in reversed(memory.messages)
@@ -363,6 +371,29 @@ def send_imessage(handle: str, text: str) -> None:
 
 def formater_reponse(reply: str) -> str:
     return BOT_MARK + reply.strip()[:MAX_REPLY]
+
+
+def decouper_reponse(reply: str) -> list[str]:
+    """Réponse de l'agent → 1 à ``MAX_MESSAGES`` messages de ``MAX_REPLY``
+    caractères au plus, coupés à la ligne. Avant : tout ce qui dépassait 1 500
+    caractères disparaissait sans un mot (vécu le 2026-12-08, réponse de 2 900)."""
+    reste = reply.strip()
+    parts: list[str] = []
+    while reste and len(parts) < MAX_MESSAGES:
+        if len(reste) <= MAX_REPLY:
+            parts.append(reste)
+            reste = ""
+            break
+        coupe = reste.rfind("\n", MAX_REPLY // 2, MAX_REPLY + 1)
+        if coupe < 0:
+            coupe = reste.rfind(" ", MAX_REPLY // 2, MAX_REPLY + 1)
+        if coupe < 0:
+            coupe = MAX_REPLY
+        parts.append(reste[:coupe].rstrip())
+        reste = reste[coupe:].lstrip()
+    if reste:   # au-delà de MAX_MESSAGES : le dire plutôt que couper en silence
+        parts[-1] = parts[-1][:MAX_REPLY - len(SUITE_COUPEE)].rstrip() + SUITE_COUPEE
+    return [BOT_MARK + p for p in parts] or [BOT_MARK]
 
 
 # ── État + boucle ────────────────────────────────────────────────────────────
@@ -468,11 +499,13 @@ def traiter(msgs: list[Msg], allowed: set[str], prefix: re.Pattern[str],
         except Exception as e:  # le canal ne meurt pas sur une requête
             logger.exception("[imessage] requête #%d en échec", m.rowid)
             reply = f"Erreur côté Klody : {type(e).__name__}"
-        texte = formater_reponse(reply)
-        logger.info("→ #%d en %.1f s (%d car.)", m.rowid, maintenant() - t0, len(texte))
+        textes = decouper_reponse(reply)
+        logger.info("→ #%d en %.1f s (%d car., %d message(s))", m.rowid, maintenant() - t0,
+                    sum(len(t) for t in textes), len(textes))
         if envoyer is None:
             print(f"[à blanc] ← {q!r}", flush=True)
-        _envoyer(envoyer, m.handle, texte, m.rowid)
+        for texte in textes:
+            _envoyer(envoyer, m.handle, texte, m.rowid)
         recap = confirmations.recapitulatif_nouveau() if confirmations is not None else None
         if recap is not None:
             # Un « oui » envoyé il y a moins d'une minute ne doit pas avaler celui-ci.
@@ -582,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("KLODY_IMSG_ACTIONS", "1") != "0":
         confirmations = confirmations_par_defaut(config.MCP_SERVERS.get("gmail"))
     run = make_agent_runner(config.MEMORY_DIR, outils_locaux(registre),
-                            confirmations=confirmations)
+                            confirmations=confirmations, indice=indice_revue(registre))
     consigner = consigner_memoire(config.MEMORY_DIR)
     logger.info("[imessage] écoute depuis ROWID %d, %d expéditeur(s)%s, actions confirmables : %s",
                 last, len(allowed), " — À BLANC" if a.dry_run else "",

@@ -268,19 +268,23 @@ def test_revue_consignes_exigent_la_fidelite():
     # Vécu le 2026-12-08 : « des pirates ont exploité » rendu « Amazon déploie ».
     for c in (br.CONSIGNE_REVUE, br.CONSIGNE_MIDI, br.CONSIGNE_SOIR):
         assert "garde qui fait quoi" in c and "n'ajoute aucun fait" in c
+        # Vécu le 2026-12-08 : trois titres fondus en « Anthropic, HashiCorp et
+        # Australia Post victimes de cyberattaques » (Anthropic n'en était pas).
+        assert "Une puce = un seul titre" in c
 
 
 def test_revue_garde_les_articles_bruts(reg):
     br.revue_de_presse(_get_flux(), None, garder=br.garde_titres(reg, 1000.0, "soir"))
     d = json.loads(reg.meta(pr.CLE_TITRES))
     assert d["ts"] == 1000.0 and d["moment"] == "soir"
+    assert d["synthese"].startswith("🌍 France & monde\n• Fait du jour")   # ce qui est parti
     assert [i["titre"] for i in d["rubriques"]["Martinique"]] == ["Titre un"]
     assert {"source": "Hugging Face", "titre": "Billet HF", "lien": "", "resume": ""} \
         in d["rubriques"]["Tech & IA"]
 
 
 def test_revue_part_meme_si_la_garde_echoue():
-    def boum(_):
+    def boum(_articles, _synthese):
         raise OSError("disque plein")
     assert "Fait du jour" in br.revue_de_presse(_get_flux(), None, garder=boum)
 
@@ -309,6 +313,26 @@ def test_revue_reessaie_une_fois_sur_sigle_invente():
 
     assert br.revue_de_presse(_get_flux(), resumer) == "💻 Tech & IA\n• Billet HF"
     assert len(vus) == 2 and "absents des titres : ANSSI" in vus[1]
+
+
+def test_revue_remplace_la_puce_au_sigle_invente_par_son_titre():
+    def resumer(consigne, donnees):
+        return "💻 Tech & IA\n• L'ANSSI salue le billet de Hugging Face\n• Autre"
+
+    assert br.revue_de_presse(_get_flux(), resumer) == "💻 Tech & IA\n• Billet HF\n• Autre"
+
+
+def test_revue_retire_la_puce_au_sigle_toujours_invente():
+    # ANSSI interdit → le modèle écrit ANSM : après les essais, la puce ne part pas.
+    vus = []
+
+    def resumer(consigne, donnees):
+        vus.append(consigne)
+        sigle = ["ANSSI", "ANSM", "ANSES"][len(vus) - 1]
+        return f"💻 Tech & IA\n• L'{sigle} parle\n• Billet HF"
+
+    assert br.revue_de_presse(_get_flux(), resumer) == "💻 Tech & IA\n• Billet HF"
+    assert len(vus) == 1 + br.ESSAIS_SIGLES and "ANSSI, ANSM" in vus[2]
 
 
 def test_revue_synthese_en_panne_repli():
