@@ -66,12 +66,14 @@ from canaux.proactif import (
     VUE,
     Alerte,
     Registre,
+    article_de,
     nom_expediteur,
 )
 
 logger = logging.getLogger("klody.briefing")
 
 HEURE_DEFAUT = "07:30"
+ESSAIS_SIGLES = 2          # nouveaux essais de synthèse quand un sigle est inventé
 RESUME_MAX = 240           # chapô d'un article gardé pour l'agent (caractères)
 HEURE_LIMITE = 12          # passé midi, le briefing du matin est sauté
 TEXTE_MAX_BRIEFING = 1500  # par message (3 ou 4 messages)
@@ -368,8 +370,10 @@ CONSIGNE_REVUE = (
     "Écris exactement trois rubriques, sans Markdown ni lien. Chaque puce commence "
     "par « • » et tient en 15 mots au plus. "
     "Reste fidèle à chaque titre : garde qui fait quoi (ne change ni le sujet ni le "
-    "sens), recopie noms propres et sigles tels quels, garde la devise des montants, "
-    "n'ajoute aucun fait absent des titres.\n"
+    "sens), recopie noms propres et sigles tels quels (un sigle étranger ne se traduit "
+    "pas et ne devient pas un organisme français), garde la devise des montants, "
+    "n'ajoute aucun fait absent des titres. Une puce = un seul titre : ne fusionne "
+    "jamais plusieurs titres dans une même puce.\n"
     "🌍 France & monde — 3 puces, les faits les plus importants\n"
     "🌴 Martinique — 2 puces\n"
     "💻 Tech & IA — 3 puces (IA, logiciel, matériel, open source)\n"
@@ -382,18 +386,20 @@ CONSIGNE_MIDI = (
     "important ce midi) puis « 🌴 Martinique » (2 puces). Chaque puce commence par "
     "« • » et tient en 15 mots au plus. Reste fidèle à chaque titre : garde qui fait "
     "quoi (ne change ni le sujet ni le sens), recopie noms propres et sigles tels "
-    "quels, garde la devise des montants, n'ajoute aucun fait absent des titres. "
+    "quels (un sigle étranger ne se traduit pas et ne devient pas un organisme "
+    "français), garde la devise des montants, n'ajoute aucun fait absent des titres. "
+    "Une puce = un seul titre : ne fusionne jamais plusieurs titres dans une même puce. "
     "Si une rubrique n'a aucun titre, écris « rien de marquant ».")
 CONSIGNE_SOIR = CONSIGNE_REVUE.replace("d'un briefing matinal", "du soir")
 
 
 def revue_de_presse(get: Callable[[str], bytes], resumer: Callable[[str, str], str] | None,
                     consigne: str = CONSIGNE_REVUE, tech: bool = True,
-                    garder: Callable[[dict[str, list[dict]]], None] | None = None) -> str:
+                    garder: Callable[[dict[str, list[dict]], str], None] | None = None) -> str:
     """``tech=False`` (midi) : ni flux tech ni rubrique Tech & IA.
 
     ``garder`` reçoit les articles bruts par rubrique (source, titre, lien,
-    chapô) : l'agent du canal s'en sert quand on lui demande des détails. Sans
+    chapô) et la synthèse envoyée : l'agent du canal s'en sert quand on lui demande des détails. Sans
     eux il inventait la revue (vécu le 2026-12-07 : « OpenAI lance GPT-5 »)."""
     articles: dict[str, list[dict]] = {"France & monde": [], "Martinique": []}
     if tech:
@@ -417,22 +423,37 @@ def revue_de_presse(get: Callable[[str], bytes], resumer: Callable[[str, str], s
         except Exception as e:
             pannes.append(nom)
             logger.warning("[briefing] flux %s : %s", nom, e)
-    if garder is not None and any(articles.values()):
-        try:
-            garder(articles)
-        except Exception as e:  # la revue part quand même
-            logger.warning("[briefing] titres non gardés : %s", e)
     rubriques = {k: [f"[{i['source']}] {i['titre']}" for i in v] for k, v in articles.items()}
     corps = "\n\n".join(f"## {k}\n" + "\n".join(v) for k, v in rubriques.items() if v)
     texte = ""
     if corps and resumer is not None:
         try:
             texte = resumer(consigne, corps).strip()
-            faux = sigles_inventes(texte, corps)
-            if faux:   # un seul nouvel essai, en nommant l'erreur
+            bannis: list[str] = []
+            for _ in range(ESSAIS_SIGLES):   # nouvel essai en nommant l'erreur
+                faux = sigles_inventes(texte, corps)
+                if not faux:
+                    break
+                bannis += faux
                 logger.warning("[briefing] sigles absents des titres : %s", ", ".join(faux))
                 texte = resumer(consigne + "\nN'écris pas ces sigles, absents des titres : "
-                                + ", ".join(faux) + ". Recopie ceux des titres.", corps).strip()
+                                + ", ".join(bannis) + ". Recopie ceux des titres.", corps).strip()
+            # Vécu le 2026-12-08 : ANSSI interdit, le modèle a écrit ANSM. Une puce
+            # qui garde un sigle inventé ne part pas telle quelle.
+            restants = sigles_inventes(texte, corps)
+            if restants:
+                logger.warning("[briefing] puces au sigle inventé remplacées par leur titre "
+                               "(ou retirées) : %s", ", ".join(restants))
+                tous = [a for v in articles.values() for a in v]
+                lignes = []
+                for ligne in texte.splitlines():
+                    if sigles_inventes(ligne, corps):
+                        a = article_de(ligne, tous)   # le titre brut : pas traduit, mais vrai
+                        if a is None:
+                            continue
+                        ligne = "• " + str(a["titre"])[:110]
+                    lignes.append(ligne)
+                texte = "\n".join(lignes)
         except Exception as e:
             logger.warning("[briefing] synthèse : %s", e)
     texte = normaliser_puces(texte)
@@ -441,6 +462,11 @@ def revue_de_presse(get: Callable[[str], bytes], resumer: Callable[[str, str], s
         texte = "\n".join(f"{emoji[k]} {k}\n" + "\n".join(
             "• " + re.sub(r"^\[[^]]*\] ", "", t)[:110] for t in v[:3])
             for k, v in rubriques.items() if v) or "Revue indisponible."
+    if garder is not None and any(articles.values()):
+        try:
+            garder(articles, texte)
+        except Exception as e:  # la revue part quand même
+            logger.warning("[briefing] titres non gardés : %s", e)
     if pannes:
         texte += f"\n(sources muettes : {', '.join(pannes)})"
     return texte
@@ -531,12 +557,13 @@ def _suivi(registre: Registre, differees: list, depuis: float, titre_differees: 
 
 
 def garde_titres(registre: Registre, now: float,
-                 moment: str) -> Callable[[dict[str, list[dict]]], None]:
+                 moment: str) -> Callable[[dict[str, list[dict]], str], None]:
     """Range les articles bruts de la revue dans le registre (une seule revue
     gardée : la dernière), pour l'outil ``titres_briefing`` du canal."""
-    def garder(articles: dict[str, list[dict]]) -> None:
+    def garder(articles: dict[str, list[dict]], synthese: str = "") -> None:
         registre.poser_meta(CLE_TITRES, json.dumps(
-            {"ts": now, "moment": moment, "rubriques": articles}, ensure_ascii=False))
+            {"ts": now, "moment": moment, "rubriques": articles, "synthese": synthese},
+            ensure_ascii=False))
     return garder
 
 

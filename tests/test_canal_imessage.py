@@ -324,6 +324,62 @@ def test_formater_reponse_borne():
     assert len(im.formater_reponse("a" * 5000)) == len(im.BOT_MARK) + im.MAX_REPLY
 
 
+def test_decouper_reponse_court_un_message():
+    assert im.decouper_reponse("  x  ") == ["🤖 x"]
+    assert im.decouper_reponse("") == ["🤖 "]
+
+
+def test_decouper_reponse_long_coupe_a_la_ligne():
+    lignes = [f"ligne {n} " + "x" * 90 for n in range(30)]          # ~3 000 caractères
+    parts = im.decouper_reponse("\n".join(lignes))
+    assert len(parts) == 2 and all(p.startswith(im.BOT_MARK) for p in parts)
+    assert all(len(p) <= len(im.BOT_MARK) + im.MAX_REPLY for p in parts)
+    recolle = "\n".join(p[len(im.BOT_MARK):] for p in parts)
+    assert recolle.split("\n") == lignes                           # rien perdu, rien coupé en deux
+
+
+def test_decouper_reponse_sans_saut_de_ligne_et_plafond():
+    parts = im.decouper_reponse("mot " * 3000)                      # 12 000 caractères
+    assert len(parts) == im.MAX_MESSAGES
+    assert all(len(p) <= len(im.BOT_MARK) + im.MAX_REPLY for p in parts)
+    assert parts[-1].endswith(im.SUITE_COUPEE) and not parts[0].endswith(im.SUITE_COUPEE)
+    assert len(im.decouper_reponse("a" * 2000)) == 2                # aucun espace : coupe sèche
+
+
+def test_traiter_envoie_une_reponse_longue_en_plusieurs_messages():
+    envois = []
+    longue = "\n".join("y" * 99 for _ in range(25))                 # 2 500 caractères
+    im.traiter([M("Klody, détaille", MOI, rowid=1)], ALLOWED, PREFIX, im.Dedoublonneur(),
+               lambda q: longue, lambda h, t: envois.append(t), _horloge())
+    assert len(envois) == 2 and sum(t.count("y") for t in envois) == 2475
+
+
+def test_agent_runner_ajoute_l_indice_au_tour(tmp_path, monkeypatch):
+    vus = []
+
+    class Orch:
+        def __init__(self, memory):
+            self.memory, self.tools, self.mcp = memory, [], None
+            self.llm = type("L", (), {"model": "brain"})()
+
+        def _execute_tool(self, name, args):
+            return ""
+
+        def run(self, requete):
+            vus.append(requete)
+            self.memory.messages.append({"role": "assistant", "content": "ok"})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("agent.orchestrator.Orchestrator", Orch)
+    run = im.make_agent_runner(tmp_path, horloge=lambda: 0.0, session="t",
+                               indice=lambda q: "[indice]" if "hashicorp" in q else "")
+    assert run("et hashicorp ?") == "ok" and run("bonjour") == "ok"
+    assert vus[0].split("\n")[1:] == ["[indice]", "et hashicorp ?"]
+    assert vus[1].split("\n")[1:] == ["bonjour"]                    # pas d'indice : rien d'ajouté
+
+
 def test_send_imessage_texte_en_argv(monkeypatch):
     vu = {}
 
