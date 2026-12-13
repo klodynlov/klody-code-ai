@@ -123,3 +123,40 @@ omoplates. Les plaques du dos sont rangées hors des sous-collections retenues ;
 le comblement des trous masquait leur absence de face. Contrôle : 27
 vérifications en vrai Blender (corps fermé, hauteur, nettoyage, replis nommés).
 Tour réel depuis Blender fermé : un appel, 20,6 s.
+
+## Corps modulable MPFB — 13 décembre 2026
+
+Demandé par l'utilisateur après le corps sculpté : Z-Anatomy ne donne qu'un
+homme adulte, sans squelette. MPFB (MakeHuman pour Blender, GPL, maillage de
+base CC0) est installé comme extension :
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender --online-mode --command extension install --sync --enable mpfb
+```
+
+`create_human_figure(style='modulable')` crée un corps d'homme ou de femme,
+teinte argile, réglé par `age_years` (1-90), `muscle` et `weight` (0-1) ;
+`rig=true` ajoute le squelette « default » (163 os) pour le poser. La taille
+dépend de la morphologie : le corps est mesuré puis refait à l'échelle.
+
+- **Ordre des styles** : `sculpte` → `modulable` → `articule`. Un style
+  indisponible passe au suivant et le champ `repli` dit pourquoi. `gender='femme'`
+  sans style précisé arrive donc sur MPFB, plus sur le mannequin géométrique.
+- **Extension installée pendant que Blender tourne** : le runtime l'active à
+  chaud (`addon_enable`) avant de renoncer. Vérifié sur un Blender ouvert avant
+  l'installation.
+- **Non installé** : les packs d'assets MakeHuman (peaux, cheveux, vêtements).
+  Le corps est nu, neutre, sans cheveux ; c'est le rendu argile qui est visé.
+- La boîte englobante du cadrage suit désormais les objets ÉVALUÉS : le
+  maillage MPFB porte des aides masquées par un modificateur, qui élargissaient
+  le cadre.
+
+Contrôle en vrai Blender : 37 vérifications (femme, taille, corpulence mesurée
+au tour de taille, squelette, rejeu sans doublon, remplacement).
+
+Tour réel (Blender fermé, « crée moi une femme sportive de 1m70 en 3D, avec un
+squelette pour la poser ») : `create_human_figure(gender='femme', height_m=1.7,
+muscle=0.85, rig=true, style='modulable', weight=0.3)` dès le premier appel.
+Vu en regardant : l'objet s'appelait « Homme » (nom par défaut fixe ; il suit
+désormais `gender`), et la vue 3D se centrait sur les pieds dès qu'il y avait un
+squelette (boîte englobante lue avant mise à jour de la couche de vue).

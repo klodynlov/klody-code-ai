@@ -83,7 +83,8 @@ class TestOutils:
         """Le modèle choisit sur la description : elle doit porter « homme » et « 3D »."""
         serveur, _ = _serveur()
         description = {o.name: o.description for o in asyncio.run(serveur.list_tools())}
-        for mot in ("homme", "femme", "personnage", "3D", "tête", "bras", "jambes"):
+        for mot in ("homme", "femme", "personnage", "3D", "tête", "bras", "jambes",
+                    "sculpte", "modulable", "articule", "age_years", "rig"):
             assert mot in description["create_human_figure"], mot
         assert "vide" in description["render_preview"]
 
@@ -94,7 +95,7 @@ class TestOutils:
         assert strict is True
         recus = _arguments_envoyes(code)["create_human_figure"]
         assert recus["height_m"] == 1.75
-        assert recus["gender"] == "homme" and recus["name"] == "Homme" and recus["replace"] is False
+        assert recus["gender"] == "homme" and recus["name"] == "" and recus["replace"] is False
 
     def test_apercu_sans_liste_envoie_une_liste_vide(self):
         """`None` ne traverse pas le runtime : il itère sur object_names."""

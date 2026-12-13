@@ -22,27 +22,33 @@ def register(mcp, send_code=None):
         from blmcp.tools_helpers.connection import send_code
 
     @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-    def create_human_figure(name: str = 'Homme', gender: str = 'homme', height_m: float = 1.80,
-                            style: str = 'sculpte', full_anatomy: bool = False,
+    def create_human_figure(name: str = '', gender: str = 'homme', height_m: float = 1.80,
+                            style: str = 'sculpte', age_years: float = 25.0, muscle: float = 0.7,
+                            weight: float = 0.5, rig: bool = False, full_anatomy: bool = False,
                             location_x: float = 0.0, location_y: float = 0.0,
                             replace: bool = False, output_path: str = '') -> dict:
         """Crée un personnage humain 3D complet : homme ou femme, corps, mannequin, bonhomme.
 
         À utiliser pour toute demande « crée un homme / une femme / un personnage / un humain
-        en 3D » : un seul appel, ne pas écrire de script à la place.
-        style='sculpte' (défaut) : corps d'homme réaliste d'une seule pièce, lissé, teinte
-        argile — tête, torse, bras, mains, jambes, pieds modelés (surface Z-Anatomy),
-        mannequin neutre sauf full_anatomy=true. style='articule' : mannequin habillé de 16
-        pièces (tête, cou, torse, bras, avant-bras, mains, cuisses, jambes, pieds) qui pivotent
-        sur leurs articulations ; seul style disponible pour gender='femme'.
+        en 3D » : un seul appel, ne pas écrire de script à la place. Trois styles :
+        - 'sculpte' (défaut) : corps d'homme réaliste d'une pièce, muscles modelés, teinte
+          argile (Z-Anatomy). Homme adulte seulement ; neutre sauf full_anatomy=true.
+        - 'modulable' : corps MPFB/MakeHuman, HOMME OU FEMME, teinte argile, réglable par
+          age_years (1-90), muscle (0-1) et weight (0-1, corpulence) ; rig=true ajoute un
+          squelette pour le poser. Choisi d'office pour gender='femme', un enfant, une
+          personne âgée, mince ou forte.
+        - 'articule' : mannequin habillé de 16 pièces géométriques (tête, cou, torse, bras,
+          avant-bras, mains, cuisses, jambes, pieds) qui pivotent sur leurs articulations.
         Retire le cube du fichier de démarrage, cadre la vue 3D, rend un aperçu PNG et MESURE
         ce qu'on y voit : le résultat donne `apercu.fichier` et `apercu.couverture_pct` ;
         status 'vide' = rien de visible, à corriger avant de répondre. `repli` dit quand le
-        style demandé n'a pas pu être servi. height_m : taille en mètres. Un name déjà créé
+        style demandé n'a pas pu être servi. height_m : taille en mètres. name vide = « Homme »
+        ou « Femme » selon gender. Un name déjà créé
         est réutilisé (replace=true le reconstruit, par exemple pour changer de style).
         """
         # Pas de locals() : dans une fermeture il embarque `send_code` lui-même.
         arguments = {'name': name, 'gender': gender, 'height_m': height_m, 'style': style,
+                     'age_years': age_years, 'muscle': muscle, 'weight': weight, 'rig': rig,
                      'full_anatomy': full_anatomy, 'location_x': location_x,
                      'location_y': location_y, 'replace': replace, 'output_path': output_path}
         return send_code(make_code('create_human_figure', arguments), strict_json=True)

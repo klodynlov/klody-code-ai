@@ -137,7 +137,8 @@ def _descendants(obj):
         yield from _descendants(enfant)
 
 
-def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='sculpte',
+def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
+                        age_years=25.0, muscle=0.7, weight=0.5, rig=False,
                         full_anatomy=False, location_x=0.0, location_y=0.0, replace=False,
                         preview=True, output_path='', library_blend=''):
     """Build a human figure (sculpted body or articulated mannequin), frame it, render it, judge the image."""
@@ -145,11 +146,16 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='scul
     style = style.strip().casefold()
     if gender not in _GABARITS:
         raise ValueError(f"gender doit valoir 'homme' ou 'femme', reçu {gender!r}")
-    if style not in {'sculpte', 'articule'}:
-        raise ValueError(f"style doit valoir 'sculpte' ou 'articule', reçu {style!r}")
+    if style not in _ORDRE_DES_STYLES:
+        raise ValueError(f"style doit valoir 'sculpte', 'modulable' ou 'articule', reçu {style!r}")
+    if not 1.0 <= age_years <= 90.0:
+        raise ValueError('age_years doit être entre 1 et 90')
+    if not (0.0 <= muscle <= 1.0 and 0.0 <= weight <= 1.0):
+        raise ValueError('muscle et weight vont de 0.0 à 1.0')
     if not 0.3 <= height_m <= 3.0:
         raise ValueError('height_m doit être entre 0.3 et 3.0 mètres')
-    name = name.strip() or 'Homme'
+    # Sans nom : celui du genre. Vécu : une femme créée sous le nom « Homme ».
+    name = name.strip() or gender.capitalize()
     scene = bpy.context.scene
     existant = bpy.data.objects.get(name)
     deja_present = False
@@ -171,19 +177,25 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='scul
             bpy.data.objects.remove(cube, do_unlink=True)
             cube_retire = True
         position = Vector((location_x, location_y, 0.0))
-        repli = ''
-        if style == 'sculpte' and gender != 'homme':
-            repli = 'Le corps sculpté (Z-Anatomy) n\'existe qu\'en homme : mannequin articulé construit.'
-        elif style == 'sculpte':
+        # Le style demandé d'abord, puis le suivant : chaque renoncement est NOMMÉ.
+        renoncements = []
+        for essai in _ORDRE_DES_STYLES[style]:
             try:
-                existant = _corps_sculpte(scene, name, height_m, position, full_anatomy, library_blend)
+                if essai == 'sculpte':
+                    if gender != 'homme':
+                        raise LookupError('le corps sculpté Z-Anatomy n\'existe qu\'en homme')
+                    existant = _corps_sculpte(scene, name, height_m, position, full_anatomy, library_blend)
+                elif essai == 'modulable':
+                    existant = _corps_modulable(scene, name, gender, height_m, position,
+                                                age_years, muscle, weight, rig)
+                else:
+                    existant = _construire(scene, name, gender, height_m, position)
+                existant['klody_style'] = essai
+                break
             except LookupError as ex:
-                repli = f'Corps sculpté indisponible ({ex}) : mannequin articulé construit.'
-        if existant is None:
-            existant = _construire(scene, name, gender, height_m, position)
-            existant['klody_style'] = 'articule'
-        if repli:
-            existant['klody_repli'] = repli
+                renoncements.append(f'style {essai} indisponible ({ex})')
+        if renoncements:
+            existant['klody_repli'] = ' ; '.join(renoncements) + f" : style {existant['klody_style']} construit."
     pieces = sorted(o.name for o in _descendants(existant) if o.type == 'MESH')
     resultat = {
         'status': 'ok', 'personnage': existant.name, 'deja_present': deja_present,
@@ -194,6 +206,14 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='scul
     }
     if resultat['style'] == 'sculpte':
         resultat['source'] = 'Surface du corps Z-Anatomy (CC BY-SA 4.0), un seul maillage lissé.'
+    elif resultat['style'] == 'modulable':
+        resultat['source'] = 'Corps MPFB / MakeHuman (maillage de base CC0), morphologie réglable.'
+        resultat['morphologie'] = {c: round(existant.get(f'klody_{c}', 0.0), 2)
+                                   for c in ('age_years', 'muscle', 'weight')}
+        squelette = existant if existant.type == 'ARMATURE' else None
+        resultat['squelette'] = (
+            f'{squelette.name} ({len(squelette.data.bones)} os) : poser par ses pose.bones.'
+            if squelette else 'aucun (rig=true avec replace=true pour pouvoir le poser)')
     else:
         resultat['articulations'] = ('Chaque pièce pivote autour de son origine '
                                      '(épaule, coude, hanche, genou…).')
@@ -211,8 +231,101 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='scul
                 f"Personnage {existant.name!r} créé (style {resultat['style']}, "
                 f"{len(pieces)} pièce(s)) et VU dans l'aperçu "
                 f"{apercu['fichier']} ({apercu['couverture_pct']} % de l'image). "
-                "Donner ce chemin à l'utilisateur.")
+                "Donner ce chemin à l'utilisateur ; l'aperçu est fait, inutile de rappeler "
+                "render_preview tant que rien ne change.")
     return resultat
+
+
+_ORDRE_DES_STYLES = {
+    'sculpte': ('sculpte', 'modulable', 'articule'),
+    'modulable': ('modulable', 'articule'),
+    'articule': ('articule',),
+}
+_MODULE_MPFB = 'bl_ext.blender_org.mpfb'
+
+
+def _services_mpfb():
+    """Les services de l'extension MPFB, activée au besoin. LookupError si elle manque."""
+    import importlib
+
+    def charger():
+        return (importlib.import_module(f'{_MODULE_MPFB}.services.humanservice').HumanService,
+                importlib.import_module(f'{_MODULE_MPFB}.services.targetservice').TargetService)
+
+    try:
+        return charger()
+    except Exception:  # installée après le démarrage de Blender : l'activer, puis réessayer
+        try:
+            bpy.ops.preferences.addon_enable(module=_MODULE_MPFB)
+            return charger()
+        except Exception as ex:
+            raise LookupError(f'extension MPFB absente ou inactive ({type(ex).__name__})') from ex
+
+
+def _age_mpfb(annees):
+    """Âge en années → curseur 0-1 de MakeHuman (1 an = 0 ; 10 ans = 0,1875 ; 25 ans = 0,5 ; 90 ans = 1)."""
+    if annees < 10:
+        return 0.1875 * (annees - 1) / 9
+    if annees < 25:
+        return 0.1875 + 0.3125 * (annees - 10) / 15
+    return 0.5 + 0.5 * (annees - 25) / 65
+
+
+def _hauteur_visible(obj):
+    evalue = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    zs = [(evalue.matrix_world @ v.co).z for v in evalue.data.vertices]
+    return max(zs) - min(zs)
+
+
+def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle, weight, rig):
+    """Corps MPFB (MakeHuman) : homme ou femme, âge, musculature et corpulence réglables.
+
+    Installé le 2026-12-13 à la demande de l'utilisateur, pour ce que Z-Anatomy ne
+    donne pas : un corps de femme, une morphologie, un squelette à poser. Le
+    maillage de base est neutre (ni organes ni cheveux) ; teinte argile ici, les
+    peaux et vêtements demandent les packs d'assets MakeHuman, non installés.
+    """
+    humain, cibles = _services_mpfb()
+    macro = cibles.get_default_macro_info_dict()
+    macro.update(gender=1.0 if gender == 'homme' else 0.0, age=_age_mpfb(age_years),
+                 muscle=muscle, weight=weight)
+    echelle = 0.1
+    for passe in (0, 1):
+        corps = humain.create_human(macro_detail_dict=macro, scale=echelle)
+        bpy.context.view_layer.update()
+        mesuree = _hauteur_visible(corps)
+        if passe or abs(mesuree - height_m) < 0.002:
+            break
+        # La taille dépend de la morphologie : on la mesure, puis on refait à l'échelle.
+        echelle *= height_m / mesuree
+        maillage = corps.data
+        bpy.data.objects.remove(corps, do_unlink=True)
+        bpy.data.meshes.remove(maillage)
+    corps.data.materials.clear()
+    corps.data.materials.append(_materiau('Argile', (0.62, 0.62, 0.62)))
+    for face in corps.data.polygons:
+        face.use_smooth = True
+    lissage = corps.modifiers.new('Lissage', 'SUBSURF')
+    lissage.levels, lissage.render_levels = 1, 2
+    racine = corps
+    if rig:
+        squelette = humain.add_builtin_rig(corps, 'default')
+        if squelette is None:
+            raise LookupError('squelette MPFB « default » introuvable')
+        corps.name = f'{name}_corps'
+        racine = squelette
+        racine.data.name = name
+    racine.name = name
+    corps.data.name = corps.name
+    racine.location = position
+    racine[_CLE] = True
+    racine['klody_genre'] = gender
+    racine['klody_hauteur_m'] = height_m
+    for cle, valeur in (('age_years', age_years), ('muscle', muscle), ('weight', weight)):
+        racine[f'klody_{cle}'] = valeur
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(False)
+    return racine
 
 
 _Z_ANATOMY_DEFAUT = '~/Library/Application Support/Blender/Asset Libraries/Z-Anatomy/assets/Z-Anatomy.blend'
@@ -453,7 +566,12 @@ def _cibles(scene, object_names):
 
 
 def _boite(objets):
-    coins = [o.matrix_world @ Vector(c) for o in objets for c in o.bound_box]
+    # Objets ÉVALUÉS : la boîte suit les modificateurs (aides MPFB masquées comprises).
+    # Mise à jour d'abord : un objet tout juste créé ou rattaché à un squelette rend
+    # sinon sa boîte par défaut, et la vue 3D se centrait sur les pieds.
+    bpy.context.view_layer.update()
+    graphe = bpy.context.evaluated_depsgraph_get()
+    coins = [o.matrix_world @ Vector(c) for o in objets for c in o.evaluated_get(graphe).bound_box]
     mini = Vector(min(c[i] for c in coins) for i in range(3))
     maxi = Vector(max(c[i] for c in coins) for i in range(3))
     return mini, maxi
