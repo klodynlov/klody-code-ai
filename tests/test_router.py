@@ -358,3 +358,40 @@ class TestFallbackNommeLaCause:
             mock_openai.return_value = mock_client
             d = Router().classify("anything")
         assert d.reasoning == "[fallback: LLM error: ConnectionError]"
+
+
+# ── `music` posé sur une demande 3D (vécu le 2026-12-13) ─────────────────────
+
+
+class TestMusicHorsSon:
+    """« avec l'aide de Blender crée moi un homme en 3D » classé music/hard ⇒
+    prompts/music.md ⇒ `mcp__reaper__launch_reaper` appelé, « Outil inconnu »."""
+
+    RAW_MUSIC = '{"difficulty":"hard","task_type":"music","reasoning":"création"}'
+
+    @pytest.fixture
+    def router(self):
+        with patch("agent.router.OpenAI"):
+            return Router()
+
+    def test_incident_blender_n_est_plus_music(self, router):
+        d = router._parse_response(self.RAW_MUSIC, "avec l’aide de Blender crée moi un homme en 3D")
+        assert d.task_type == "creative"
+        assert d.difficulty == "hard"
+        assert d.max_iterations == 25
+        assert "music→creative" in d.reasoning
+
+    @pytest.mark.parametrize("demande", [
+        "compose une mélodie en fa mineur sur 16 mesures",
+        "fais-moi un morceau zouk complet et rends-le en wav",
+        "dans Blender, ajoute une bande son et synchronise l'animation sur le tempo",
+        "crée la musique de ma scène Unity",
+        "génère-moi une progression IV-I-V",
+    ])
+    def test_une_vraie_demande_musicale_reste_music(self, router, demande):
+        assert router._parse_response(self.RAW_MUSIC, demande).task_type == "music"
+
+    def test_les_autres_types_ne_sont_pas_touches(self, router):
+        raw = '{"difficulty":"medium","task_type":"feature","reasoning":"script"}'
+        d = router._parse_response(raw, "écris un script bpy pour Blender")
+        assert d.task_type == "feature"

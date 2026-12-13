@@ -44,3 +44,82 @@ Les mots Z-Anatomy et Human Generator chargent désormais le serveur Blender mê
 sans le mot « Blender ». Une consigne ciblée rappelle à brain/coder que les assets
 s’importent par script. Après mise à jour, relancer le service blender-mcp et
 l’API Klody inactive pour vider son cache de découverte MCP.
+
+## Blender fermé : ouverture automatique — 13 décembre 2026
+
+`lancement.py` enveloppe `send_code`, passage obligé de tous les outils : connexion
+refusée sur :9876 ⇒ `open -a Blender`, attente de l'extension (30 s au plus), appel
+rejoué une fois, avec `klody_note` (« scène de démarrage »). Seul un REFUS est rejoué ;
+un délai dépassé jamais (le code tourne peut-être encore). Outil explicite :
+`launch_blender` (21 outils au total depuis la section suivante). Le paragraphe « Si Blender est fermé… Ouvrir
+Blender » plus haut ne vaut plus que pour deux cas, nommés par le serveur :
+extension arrêtée dans un Blender ouvert (jamais relancé : travail non sauvegardé),
+et fenêtre macOS de première ouverture (« app téléchargée d'Internet »), que seul
+l'utilisateur peut accepter. Tests : `tests/test_blender_lancement.py`.
+Déploiement : relancer `com.klody.blender-mcp` puis `com.klody.api`.
+
+## Personnage humain et aperçu vérifié — 13 décembre 2026
+
+Même demande, étape suivante : Blender ouvert seul, le modèle a écrit son propre
+script (15 primitives fusionnées, caméra posée sans orientation, cube de
+démarrage laissé au milieu), a rendu une image **entièrement grise**, puis a
+annoncé « voici l'homme 3D ». L'outil amont `render_thumbnail_to_path` avait
+rendu `ok` sur cette image : il ne mesure rien.
+
+- `create_human_figure` construit en un appel un personnage articulé de 16
+  pièces (tête avec visage et cheveux, cou, torse, bassin, bras, avant-bras,
+  mains, cuisses, jambes, pieds), `homme` ou `femme`, à la taille demandée.
+  Chaque pièce pivote autour de son articulation. Il retire le cube du fichier
+  de démarrage (fichier jamais enregistré, cube intact, lui seul), cadre la vue
+  3D, puis rend et juge l'aperçu. Un `name` déjà créé est réutilisé : un appel
+  rejoué après un délai dépassé ne duplique rien.
+- `render_preview` remplace `render_thumbnail_to_path`. Caméra et éclairage
+  temporaires placés face aux objets, scène rétablie ensuite ; rendu sur fond
+  transparent, part de l'image couverte par les objets renvoyée dans
+  `couverture_pct`. Sous 0,5 % : `status: "vide"` et « IMAGE VIDE », jamais un
+  succès. `use_scene_camera=true` juge la caméra de la scène telle qu'elle est.
+
+Contrôle en vrai Blender (17 vérifications, dont la caméra de l'incident ⇒
+`vide`) :
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python integrations/blender/verify_personnage_runtime.py
+```
+
+`tests/test_blender_personnage.py` couvre ce qui se vérifie sans Blender. Il a
+nommé le bug sur lequel le premier essai réel échouait : `locals()` dans un outil défini en
+fermeture embarque `send_code` lui-même (« Object of type function is not JSON
+serializable »).
+
+Deux défauts vus seulement en REGARDANT les images, pas dans les statuts : un
+décor laissé dans la scène remplissait l'aperçu à la place du personnage
+(`couverture_pct` 60 % ; les objets non nommés sont désormais écartés du rendu),
+et dans la fenêtre de Blender le personnage restait minuscule en haut de
+l'écran (`select_set` levait sur des objets tout juste liés, un `except` muet
+l'avalait ; la vue est réglée par ses attributs, `vues_3d_cadrees` le compte).
+
+### Corps sculpté (style par défaut) — même jour
+
+Retour de l'utilisateur sur le mannequin articulé, image de référence à l'appui :
+il voulait un corps modelé d'une seule pièce, teinte argile. La bibliothèque
+Z-Anatomy déjà installée porte la surface du corps d'un homme en 240 plaques
+(« Pectoral region.l », « Palm.r »…). `create_human_figure(style='sculpte')`,
+désormais le défaut, les charge par leur nom (liste `_PLAQUES`, relevée dans la
+collection « Regions of human body » ; les `.j`/`.g` sont des étiquettes), les
+soude, comble les ouvertures (orbites, narines), met à l'échelle et lisse :
+un maillage d'environ 22 000 sommets, construit en 0,5 s.
+
+- Sans `full_anatomy`, la plaque urogénitale est écartée et comblée : mannequin
+  neutre.
+- `gender='femme'` ou bibliothèque absente ⇒ mannequin articulé, et le champ
+  `repli` du résultat dit pourquoi. Jamais un repli muet.
+- Tout ce que le chargement amène (plaques, parents, matériaux) est retiré :
+  restent un objet, un maillage, un matériau.
+- Z-Anatomy est sous licence CC BY-SA 4.0 : le résultat de l'outil nomme la
+  source ; un rendu diffusé doit la citer.
+
+Vu en regardant le DOS du premier assemblage : une zone plate à la place des
+omoplates. Les plaques du dos sont rangées hors des sous-collections retenues ;
+le comblement des trous masquait leur absence de face. Contrôle : 27
+vérifications en vrai Blender (corps fermé, hauteur, nettoyage, replis nommés).
+Tour réel depuis Blender fermé : un appel, 20,6 s.

@@ -1,4 +1,7 @@
 [
+  "launch_blender",
+  "create_human_figure",
+  "render_preview",
   "list_asset_library_assets",
   "import_asset_collection",
   "execute_blender_code",
@@ -16,6 +19,5 @@
   "jump_to_tab_by_space_type",
   "jump_to_view3d_object_by_name",
   "jump_to_view3d_object_data_by_name",
-  "render_thumbnail_to_path",
   "render_viewport_to_path"
 ]
