@@ -92,8 +92,85 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
         checks['nom_par_defaut_suit_le_genre'] = sans_nom['personnage'].startswith('Femme') or sans_nom['deja_present']
         checks['modulable_rejeu_sans_doublon'] = rejeu['deja_present']
         mod.create_human_figure(name='Pose', style='articule', replace=True, location_x=6.0, preview=False)
+
+        # Peau, cheveux, vêtements : packs MakeHuman installés sur cette machine ou non.
+        liste = mod.list_human_assets()
+        if liste['status'] != 'ok':
+            print('KLODY_PERSONNAGE_NOTE tenues NON vérifiées : packs MakeHuman absents')
+            nu = mod.create_human_figure(name='SansPack', dressed=True, location_x=10.0, preview=False)
+            checks['sans_pack_repli_nomme'] = nu['style'] == 'articule' and 'packs' in nu['repli']
+        else:
+            checks['liste_des_assets'] = min(len(liste[r]) for r in ('skins', 'hair', 'clothes')) > 3
+            vetu = mod.create_human_figure(name='Vetu', dressed=True, rig=True, height_m=1.75,
+                                           location_x=10.0, output_path=f'{tmp}/vetu.png')
+            # Demandé habillé sans style : le corps sculpté n'a pas de tenue, et le résultat le dit.
+            checks['habille_passe_en_modulable'] = vetu['status'] == 'ok' and vetu['style'] == 'modulable' \
+                and 'sculpte' in vetu['repli']
+            checks['tenue_rapportee'] = vetu['tenue']['peau'] == 'young_caucasian_male' \
+                and bool(vetu['tenue']['cheveux']) and len(vetu['tenue']['vetements']) == 2
+            checks['tenue_dans_les_pieces'] = len(vetu['pieces']) == 7 and vetu['apercu']['couverture_pct'] > 5.0
+            corps = scene.objects['Vetu_corps']
+            checks['peau_a_la_place_de_l_argile'] = all('Argile' not in (m.name if m else '')
+                                                       for m in corps.data.materials)
+            hauts = [(o.matrix_world @ Vector(c)).z for o in mod._descendants(scene.objects['Vetu'])
+                     if o.type == 'MESH' and o is not corps for c in o.bound_box]
+            # Les pièces suivent la taille demandée (cheveux compris, donc un peu au-dessus).
+            checks['tenue_a_l_echelle'] = 1.70 < max(hauts) < 1.90 and min(hauts) > -0.05
+            choisi = mod.create_human_figure(name='Choisi', style='modulable', gender='femme', age_years=70,
+                                             skin='old_african_female', hair='afro', clothes=['female_elegantsuit'],
+                                             location_x=11.5, preview=False)
+            checks['noms_partiels_resolus'] = choisi['tenue'] == {
+                'peau': 'old_african_female', 'cheveux': 'afro01', 'vetements': ['female_elegantsuit01']}
+            costume = mod.create_human_figure(name='Costume', outfit='costume', location_x=14.0,
+                                              output_path=f'{tmp}/costume.png')
+            checks['outfit_costume'] = costume['status'] == 'ok' \
+                and costume['tenue']['vetements'] == ['male_elegantsuit01', 'shoes01']
+            for tenue, par_genre in mod._TENUES.items():
+                for vetements in par_genre.values():
+                    checks[f'tenue_{tenue}_installee'] = checks.get(f'tenue_{tenue}_installee', True) \
+                        and all(mod._choisir('clothes', nom)[0] == nom for nom in vetements)
+            try:
+                mod.create_human_figure(name='Faux2', outfit='scaphandre', preview=False)
+                checks['outfit_inconnu_refuse'] = False
+            except ValueError:
+                checks['outfit_inconnu_refuse'] = 'Faux2' not in bpy.data.objects
+            change = mod.create_human_figure(name='Costume', outfit='decontracte', location_x=14.0, preview=False)
+            checks['autre_tenue_reconstruit'] = change['reconstruit'] and not change['deja_present'] \
+                and change['tenue']['vetements'] == ['male_casualsuit02', 'shoes02'] \
+                and len([o for o in bpy.data.objects if o.name.startswith('Costume')]) == 7
+            meme = mod.create_human_figure(name='Costume', outfit='decontracte', location_x=14.0, preview=False)
+            checks['meme_demande_ne_reconstruit_pas'] = meme['deja_present'] and not meme['reconstruit']
+            vrai = mod.render_preview(object_names=['Costume'])
+            cam = bpy.data.objects.new('CamTest', bpy.data.cameras.new('CamTest'))
+            scene.collection.objects.link(cam)
+            ancienne, scene.camera = scene.camera, cam
+            autre = mod.render_preview(object_names=['Costume'], use_scene_camera=True)
+            scene.camera = ancienne
+            checks['camera_de_scene_n_ecrase_pas_l_apercu'] = autre['fichier'] != vrai['fichier']
+            checks['cadrage_dit_correct'] = 'CORRECT' in vrai['cadrage'] and 'cadrage' not in autre
+            homme = mod._choisir('clothes', 'male_elegantsuit')[0]
+            checks['male_n_est_pas_female'] = homme == 'male_elegantsuit01'
+            avant = len(bpy.data.objects)
+            try:
+                mod.create_human_figure(name='Faux', skin='martien', location_x=13.0, preview=False)
+                checks['nom_faux_refuse_sans_reste'] = False
+            except ValueError as ex:
+                checks['nom_faux_refuse_sans_reste'] = 'list_human_assets' in str(ex) \
+                    and len(bpy.data.objects) == avant
+            mod.create_human_figure(name='Vetu', style='articule', replace=True, location_x=10.0, preview=False)
+            checks['remplacement_retire_la_tenue'] = not [o.name for o in bpy.data.objects
+                                                          if o.name.startswith('Vetu_corps')]
         checks['remplacement_retire_squelette_et_corps'] = 'Pose_corps' not in bpy.data.objects \
             and scene.objects['Pose'].type == 'EMPTY'
+
+    # Deux personnages demandés au même endroit : le second est posé à côté, et le dit.
+    un = mod.create_human_figure(name='Voisin1', style='articule', location_x=20.0, preview=False)
+    deux = mod.create_human_figure(name='Voisin2', style='articule', location_x=20.0, preview=False)
+    trois = mod.create_human_figure(name='Voisin3', style='articule', location_x=20.0, preview=False)
+    checks['second_pose_a_cote'] = 'decale' not in un and un['position'] == [20.0, 0.0] \
+        and 'decale' in deux and deux['position'] == [21.2, 0.0] and trois['position'] == [22.4, 0.0]
+    rejoue = mod.create_human_figure(name='Voisin2', style='articule', location_x=20.0, preview=False)
+    checks['rejeu_ne_deplace_pas'] = rejoue['deja_present'] and rejoue['position'] == [21.2, 0.0]
 
     # Corps sculpté : la bibliothèque Z-Anatomy est sur cette machine ou non.
     absente = mod.create_human_figure(name='Sans', library_blend='', preview=False) \

@@ -74,17 +74,18 @@ class TestDispatch:
 
 
 class TestOutils:
-    def test_les_deux_outils_sont_enregistres(self):
+    def test_les_trois_outils_sont_enregistres(self):
         serveur, _ = _serveur()
         noms = {o.name for o in asyncio.run(serveur.list_tools())}
-        assert noms == {"create_human_figure", "render_preview"}
+        assert noms == {"create_human_figure", "list_human_assets", "render_preview"}
 
     def test_la_description_nomme_la_demande_de_l_incident(self):
         """Le modèle choisit sur la description : elle doit porter « homme » et « 3D »."""
         serveur, _ = _serveur()
         description = {o.name: o.description for o in asyncio.run(serveur.list_tools())}
         for mot in ("homme", "femme", "personnage", "3D", "tête", "bras", "jambes",
-                    "sculpte", "modulable", "articule", "age_years", "rig"):
+                    "sculpte", "modulable", "articule", "age_years", "rig",
+                    "dressed", "outfit", "costume", "skin", "hair", "clothes", "list_human_assets"):
             assert mot in description["create_human_figure"], mot
         assert "vide" in description["render_preview"]
 
