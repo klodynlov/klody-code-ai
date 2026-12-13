@@ -97,3 +97,29 @@ décor laissé dans la scène remplissait l'aperçu à la place du personnage
 et dans la fenêtre de Blender le personnage restait minuscule en haut de
 l'écran (`select_set` levait sur des objets tout juste liés, un `except` muet
 l'avalait ; la vue est réglée par ses attributs, `vues_3d_cadrees` le compte).
+
+### Corps sculpté (style par défaut) — même jour
+
+Retour de l'utilisateur sur le mannequin articulé, image de référence à l'appui :
+il voulait un corps modelé d'une seule pièce, teinte argile. La bibliothèque
+Z-Anatomy déjà installée porte la surface du corps d'un homme en 240 plaques
+(« Pectoral region.l », « Palm.r »…). `create_human_figure(style='sculpte')`,
+désormais le défaut, les charge par leur nom (liste `_PLAQUES`, relevée dans la
+collection « Regions of human body » ; les `.j`/`.g` sont des étiquettes), les
+soude, comble les ouvertures (orbites, narines), met à l'échelle et lisse :
+un maillage d'environ 22 000 sommets, construit en 0,5 s.
+
+- Sans `full_anatomy`, la plaque urogénitale est écartée et comblée : mannequin
+  neutre.
+- `gender='femme'` ou bibliothèque absente ⇒ mannequin articulé, et le champ
+  `repli` du résultat dit pourquoi. Jamais un repli muet.
+- Tout ce que le chargement amène (plaques, parents, matériaux) est retiré :
+  restent un objet, un maillage, un matériau.
+- Z-Anatomy est sous licence CC BY-SA 4.0 : le résultat de l'outil nomme la
+  source ; un rendu diffusé doit la citer.
+
+Vu en regardant le DOS du premier assemblage : une zone plate à la place des
+omoplates. Les plaques du dos sont rangées hors des sous-collections retenues ;
+le comblement des trous masquait leur absence de face. Contrôle : 27
+vérifications en vrai Blender (corps fermé, hauteur, nettoyage, replis nommés).
+Tour réel depuis Blender fermé : un appel, 20,6 s.

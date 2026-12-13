@@ -137,12 +137,16 @@ def _descendants(obj):
         yield from _descendants(enfant)
 
 
-def create_human_figure(name='Homme', gender='homme', height_m=1.80, location_x=0.0,
-                        location_y=0.0, replace=False, preview=True, output_path=''):
-    """Build an articulated human figure, frame it, render it, and judge the image."""
+def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='sculpte',
+                        full_anatomy=False, location_x=0.0, location_y=0.0, replace=False,
+                        preview=True, output_path='', library_blend=''):
+    """Build a human figure (sculpted body or articulated mannequin), frame it, render it, judge the image."""
     gender = gender.strip().casefold()
+    style = style.strip().casefold()
     if gender not in _GABARITS:
         raise ValueError(f"gender doit valoir 'homme' ou 'femme', reçu {gender!r}")
+    if style not in {'sculpte', 'articule'}:
+        raise ValueError(f"style doit valoir 'sculpte' ou 'articule', reçu {style!r}")
     if not 0.3 <= height_m <= 3.0:
         raise ValueError('height_m doit être entre 0.3 et 3.0 mètres')
     name = name.strip() or 'Homme'
@@ -166,15 +170,35 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, location_x=
         if cube is not None:
             bpy.data.objects.remove(cube, do_unlink=True)
             cube_retire = True
-        existant = _construire(scene, name, gender, height_m, Vector((location_x, location_y, 0.0)))
+        position = Vector((location_x, location_y, 0.0))
+        repli = ''
+        if style == 'sculpte' and gender != 'homme':
+            repli = 'Le corps sculpté (Z-Anatomy) n\'existe qu\'en homme : mannequin articulé construit.'
+        elif style == 'sculpte':
+            try:
+                existant = _corps_sculpte(scene, name, height_m, position, full_anatomy, library_blend)
+            except LookupError as ex:
+                repli = f'Corps sculpté indisponible ({ex}) : mannequin articulé construit.'
+        if existant is None:
+            existant = _construire(scene, name, gender, height_m, position)
+            existant['klody_style'] = 'articule'
+        if repli:
+            existant['klody_repli'] = repli
     pieces = sorted(o.name for o in _descendants(existant) if o.type == 'MESH')
     resultat = {
         'status': 'ok', 'personnage': existant.name, 'deja_present': deja_present,
+        'style': existant.get('klody_style', 'articule'),
         'genre': existant.get('klody_genre', gender),
         'hauteur_m': round(existant.get('klody_hauteur_m', height_m), 3),
         'pieces': pieces, 'cube_par_defaut_retire': cube_retire,
-        'articulations': 'Chaque pièce pivote autour de son origine (épaule, coude, hanche, genou…).',
     }
+    if resultat['style'] == 'sculpte':
+        resultat['source'] = 'Surface du corps Z-Anatomy (CC BY-SA 4.0), un seul maillage lissé.'
+    else:
+        resultat['articulations'] = ('Chaque pièce pivote autour de son origine '
+                                     '(épaule, coude, hanche, genou…).')
+    if existant.get('klody_repli'):
+        resultat['repli'] = existant['klody_repli']
     resultat['vues_3d_cadrees'] = _montrer_dans_la_vue(existant)
     if preview:
         apercu = render_preview(output_path=output_path, object_names=[existant.name])
@@ -184,10 +208,101 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, location_x=
             resultat['message'] = apercu['message']
         else:
             resultat['message'] = (
-                f"Personnage {existant.name!r} créé ({len(pieces)} pièces) et VU dans l'aperçu "
+                f"Personnage {existant.name!r} créé (style {resultat['style']}, "
+                f"{len(pieces)} pièce(s)) et VU dans l'aperçu "
                 f"{apercu['fichier']} ({apercu['couverture_pct']} % de l'image). "
                 "Donner ce chemin à l'utilisateur.")
     return resultat
+
+
+_Z_ANATOMY_DEFAUT = '~/Library/Application Support/Blender/Asset Libraries/Z-Anatomy/assets/Z-Anatomy.blend'
+_HAUTEUR_Z_ANATOMY = 1.71
+_BANQUES = ('objects', 'meshes', 'curves', 'fonts', 'materials', 'collections', 'images',
+            'textures', 'node_groups')
+
+
+def _fichier_z_anatomy(library_blend):
+    candidats = [Path(library_blend).expanduser()] if library_blend else []
+    for lib in bpy.context.preferences.filepaths.asset_libraries:
+        if lib.name.casefold() == 'z-anatomy':
+            racine = Path(bpy.path.abspath(lib.path)).expanduser()
+            if racine.is_dir():
+                candidats += sorted(racine.rglob('*.blend'))[:20]
+    candidats.append(Path(_Z_ANATOMY_DEFAUT).expanduser())
+    for chemin in candidats:
+        if chemin.is_file():
+            return chemin
+    raise LookupError('bibliothèque d\'assets Z-Anatomy absente')
+
+
+def _corps_sculpte(scene, name, height_m, position, full_anatomy, library_blend=''):
+    """Un corps d'homme d'une seule pièce, lissé, teinte argile.
+
+    Demandé le 2026-12-13, image de référence à l'appui : un mannequin sculpté, pas
+    un assemblage de formes. Z-Anatomy porte la surface du corps en ~240 plaques
+    (« Pectoral region.l », « Palm.r »…) : elles sont soudées en un maillage, les
+    ouvertures (orbites, narines) comblées. Sans `full_anatomy`, la plaque
+    urogénitale est écartée et comblée de même : mannequin neutre.
+    """
+    chemin = _fichier_z_anatomy(library_blend)
+    voulus = {n for n in _PLAQUES if full_anatomy or not n.startswith('Urogenital region')}
+    avant = {banque: set(getattr(bpy.data, banque)) for banque in _BANQUES}
+    maillage = None
+    try:
+        with bpy.data.libraries.load(str(chemin), link=False) as (src, dst):
+            dst.objects = [n for n in src.objects if n in voulus]
+        plaques = [o for o in dst.objects if o is not None and o.type == 'MESH']
+        if len(plaques) < 0.9 * len(voulus):
+            raise LookupError(f'{chemin.name} ne porte que {len(plaques)} des {len(voulus)} '
+                              'plaques de surface attendues')
+        # La position monde n'existe qu'une fois les objets évalués dans une scène.
+        for obj in plaques:
+            scene.collection.objects.link(obj)
+        bpy.context.view_layer.update()
+        bm = bmesh.new()
+        for obj in plaques:
+            morceau = bmesh.new()
+            morceau.from_mesh(obj.data)
+            morceau.transform(obj.matrix_world)
+            tampon = bpy.data.meshes.new('klody_tampon')
+            morceau.to_mesh(tampon)
+            morceau.free()
+            bm.from_mesh(tampon)
+            bpy.data.meshes.remove(tampon)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.0004)
+        comble = bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+        bmesh.ops.triangulate(bm, faces=[f for f in comble['faces'] if len(f.verts) > 4])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        bas = min(v.co.z for v in bm.verts)
+        haut = max(v.co.z for v in bm.verts)
+        milieu = Vector((sum(v.co.x for v in bm.verts) / len(bm.verts),
+                         sum(v.co.y for v in bm.verts) / len(bm.verts), bas))
+        echelle = height_m / (haut - bas)
+        bmesh.ops.transform(bm, verts=bm.verts[:],
+                            matrix=Matrix.Scale(echelle, 4) @ Matrix.Translation(-milieu))
+        for face in bm.faces:
+            face.smooth = True
+        maillage = bpy.data.meshes.new(name)
+        bm.to_mesh(maillage)
+        bm.free()
+    finally:
+        # Tout ce que le chargement a amené (plaques, parents, matériaux…) repart.
+        for banque in _BANQUES:
+            for bloc in set(getattr(bpy.data, banque)) - avant[banque]:
+                if maillage is not None and bloc == maillage:
+                    continue
+                getattr(bpy.data, banque).remove(bloc)
+    maillage.materials.append(_materiau('Argile', (0.62, 0.62, 0.62)))
+    corps = bpy.data.objects.new(name, maillage)
+    scene.collection.objects.link(corps)
+    corps.location = position
+    lissage = corps.modifiers.new('Lissage', 'SUBSURF')
+    lissage.levels, lissage.render_levels = 1, 2
+    corps[_CLE] = True
+    corps['klody_style'] = 'sculpte'
+    corps['klody_genre'] = 'homme'
+    corps['klody_hauteur_m'] = height_m
+    return corps
 
 
 def _construire(scene, name, gender, height_m, position):
@@ -494,3 +609,80 @@ def render_preview(output_path='', object_names=None, use_scene_camera=False, si
     else:
         resultat['status'] = 'ok'
     return resultat
+
+
+# Plaques de surface du corps dans Z-Anatomy (collection « Regions of human body »),
+# relevées le 2026-12-13 : maillages .l/.r seulement, les .j/.g sont des étiquettes.
+_PLAQUES = (
+    'Anal region.l', 'Anal region.r', 'Angle of mouth.l', 'Angle of mouth.r',
+    'Anterior notch of auricle.l', 'Anterior notch of auricle.r', 'Anterior region of ankle.l',
+    'Anterior region of ankle.r', 'Anterior region of arm.l', 'Anterior region of arm.r',
+    'Anterior region of elbow.l', 'Anterior region of elbow.r', 'Anterior region of forearm.l',
+    'Anterior region of forearm.r', 'Anterior region of knee.l', 'Anterior region of knee.r',
+    'Anterior region of leg.l', 'Anterior region of leg.r', 'Anterior region of thigh.l',
+    'Anterior region of thigh.r', 'Anterior region of wrist.l', 'Anterior region of wrist.r',
+    'Antihelix.l', 'Antihelix.r', 'Antitragus.l', 'Antitragus.r', 'Apex of auricle.l',
+    'Apex of auricle.r', 'Auricular region.l', 'Auricular region.r', 'Auricular tubercle.l',
+    'Auricular tubercle.r', 'Buccal region.l', 'Buccal region.r', 'Carotid triangle.l',
+    'Carotid triangle.r', 'Cavity of concha.l', 'Cavity of concha.r', 'Concha of auricle.l',
+    'Concha of auricle.r', 'Crura of antihelix.l', 'Crura of antihelix.r', 'Cubital fossa.l',
+    'Cubital fossa.r', 'Cymba conchae.l', 'Cymba conchae.r', 'Deltoid region.l', 'Deltoid region.r',
+    'Deltopectoral triangle.l', 'Deltopectoral triangle.r', 'Distal transverse arch of foot.l',
+    'Distal transverse arch of foot.r', 'Dorsal surfaces of digits of foot.l',
+    'Dorsal surfaces of digits of foot.r', 'Dorsal surfaces of digits of hand.l',
+    'Dorsal surfaces of digits of hand.r', 'Dorsum of foot.l', 'Dorsum of foot.r',
+    'Dorsum of hand.l', 'Dorsum of hand.r', 'Eminentia conchae.l', 'Eminentia conchae.r',
+    'Eminentia fossae triangularis.l', 'Eminentia fossae triangularis.r', 'Eminentia scaphae.l',
+    'Eminentia scaphae.r', 'Epigastric region.l', 'Epigastric region.r', 'Eyebrow.l', 'Eyebrow.r',
+    'Femoral triangle.l', 'Femoral triangle.r', 'Fossa antihelica.l', 'Fossa antihelica.r',
+    'Frontal region.l', 'Frontal region.r', 'Gluteal fold.l', 'Gluteal fold.r', 'Gluteal region.l',
+    'Gluteal region.r', 'Greater supraclavicular fossa.l', 'Greater supraclavicular fossa.r',
+    'Hallucial eminence.l', 'Hallucial eminence.r', 'Heel region.l', 'Heel region.r', 'Helix.l',
+    'Helix.r', 'Hip region.l', 'Hip region.r', 'Hypochondriac region.l', 'Hypochondriac region.r',
+    'Hypogastric region.l', 'Hypogastric region.r', 'Infra-orbital region.l',
+    'Infra-orbital region.r', 'Infraclavicular fossa.l', 'Infraclavicular fossa.r',
+    'Inframammary region.l', 'Inframammary region.r', 'Infrascapular region.l',
+    'Infrascapular region.r', 'Inguinal region.l', 'Inguinal region.r', 'Interscapular region.l',
+    'Interscapular region.r', 'Intertragic incisure.l', 'Intertragic incisure.r',
+    'Labial commissure.l', 'Labial commissure.r', 'Lateral bicipital groove.l',
+    'Lateral bicipital groove.r', 'Lateral border of foot.l', 'Lateral border of foot.r',
+    'Lateral border of forearm.l', 'Lateral border of forearm.r', 'Lateral malleolus.l',
+    'Lateral malleolus.r', 'Lateral part of longitudinal arch of foot.l',
+    'Lateral part of longitudinal arch of foot.r', 'Lateral region of abdomen.l',
+    'Lateral region of abdomen.r', 'Lateral region of neck.l', 'Lateral region of neck.r',
+    'Lateral region of thorax.l', 'Lateral region of thorax.r', 'Lateral retromalleolar region.l',
+    'Lateral retromalleolar region.r', 'Lesser supraclavicular fossa.l',
+    'Lesser supraclavicular fossa.r', 'Lobule of auricle.l', 'Lobule of auricle.r',
+    'Lumbar region.l', 'Lumbar region.r', 'Mammary region.l', 'Mammary region.r',
+    'Mastoid region.l', 'Mastoid region.r', 'Medial bicipital groove.l',
+    'Medial bicipital groove.r', 'Medial border of foot.l', 'Medial border of foot.r',
+    'Medial border of forearm.l', 'Medial border of forearm.r', 'Medial malleolus.l',
+    'Medial malleolus.r', 'Medial part of longitudinal arch of foot.l',
+    'Medial part of longitudinal arch of foot.r', 'Medial retromalleolar region.l',
+    'Medial retromalleolar region.r', 'Mental region.l', 'Mental region.r', 'Mentolabial sulcus.l',
+    'Mentolabial sulcus.r', 'Metatarsal region.l', 'Metatarsal region.r', 'Muscular triangle.l',
+    'Muscular triangle.r', 'Nasal region.l', 'Nasal region.r', 'Nasolabial sulcus.l',
+    'Nasolabial sulcus.r', 'Occipital region.l', 'Occipital region.r', 'Oral region.l',
+    'Oral region.r', 'Orbital region.l', 'Orbital region.r', 'Palm.l', 'Palm.r',
+    'Palmar surfaces of digits of hand.l', 'Palmar surfaces of digits of hand.r',
+    'Parietal region.l', 'Parietal region.r', 'Parotideomasseteric region.l',
+    'Parotideomasseteric region.r', 'Pectoral region.l', 'Pectoral region.r', 'Philtrum.l',
+    'Philtrum.r', 'Plantar surfaces of digits of foot.l', 'Plantar surfaces of digits of foot.r',
+    'Popliteal fossa.l', 'Popliteal fossa.r', 'Posterior auricular groove.l',
+    'Posterior auricular groove.r', 'Posterior region of arm.l', 'Posterior region of arm.r',
+    'Posterior region of elbow.l', 'Posterior region of elbow.r', 'Posterior region of forearm.l',
+    'Posterior region of forearm.r', 'Posterior region of knee.l', 'Posterior region of knee.r',
+    'Posterior region of leg.l', 'Posterior region of leg.r', 'Posterior region of neck.l',
+    'Posterior region of neck.r', 'Posterior region of thigh.l', 'Posterior region of thigh.r',
+    'Posterior region of wrist.l', 'Posterior region of wrist.r', 'Presternal region.l',
+    'Presternal region.r', 'Proximal transverse arch of foot.l',
+    'Proximal transverse arch of foot.r', 'Radial foveola.l', 'Radial foveola.r', 'Sacral region.l',
+    'Sacral region.r', 'Scapha.l', 'Scapha.r', 'Scapular region.l', 'Scapular region.r', 'Sole.l',
+    'Sole.r', 'Sternocleidomastoid region.l', 'Sternocleidomastoid region.r',
+    'Submandibular triangle.l', 'Submandibular triangle.r', 'Submental triangle.l',
+    'Submental triangle.r', 'Temporal region.l', 'Temporal region.r', 'Tragus.l', 'Tragus.r',
+    'Triangular fossa.l', 'Triangular fossa.r', 'Tubercle of upper lip.l',
+    'Tubercle of upper lip.r', 'Umbilical region.l', 'Umbilical region.r', 'Umbilicus.l',
+    'Umbilicus.r', 'Urogenital region.l', 'Urogenital region.r', 'Vertebral region.l',
+    'Vertebral region.r', 'Zygomatic region.l', 'Zygomatic region.r',
+)

@@ -15,7 +15,7 @@ scene = bpy.context.scene
 with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
     avant = (scene.render.engine, scene.camera.name, scene.render.resolution_x,
              scene.render.film_transparent, scene.render.filepath)
-    r = mod.create_human_figure(output_path=f'{tmp}/homme.png')
+    r = mod.create_human_figure(style='articule', output_path=f'{tmp}/homme.png')
     checks['statut_ok'] = r['status'] == 'ok' and r['apercu']['status'] == 'ok'
     checks['seize_pieces'] = len(r['pieces']) == 16 and {'Tete', 'Torse', 'Bras_gauche', 'Jambe_droit',
                                                          'Main_gauche', 'Pied_droit'} <= set(r['pieces'])
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
     checks['personnage_selectionne'] = len(bpy.context.selected_objects) == 17 and 'vues_3d_cadrees' in r
 
     n = len(scene.objects)
-    r2 = mod.create_human_figure(output_path=f'{tmp}/homme.png')
+    r2 = mod.create_human_figure(style='articule', output_path=f'{tmp}/homme.png')
     checks['rejeu_sans_doublon'] = r2['deja_present'] and len(scene.objects) == n
 
     # L'incident : une caméra qui regarde ailleurs. L'image vide doit être DITE vide.
@@ -50,6 +50,34 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
     femme = mod.create_human_figure(name='Femme', gender='femme', height_m=1.65, location_x=1.0,
                                     output_path=f'{tmp}/femme.png')
     checks['femme_ok'] = femme['status'] == 'ok' and femme['apercu']['couverture_pct'] > 8.0
+    checks['femme_sculptee_dit_son_repli'] = femme['style'] == 'articule' and 'Z-Anatomy' in femme['repli']
+
+    # Corps sculpté : la bibliothèque Z-Anatomy est sur cette machine ou non.
+    absente = mod.create_human_figure(name='Sans', library_blend='', preview=False) \
+        if not Path(mod._Z_ANATOMY_DEFAUT).expanduser().is_file() else None
+    if absente is not None:
+        checks['sans_bibliotheque_repli_nomme'] = absente['style'] == 'articule' and 'indisponible' in absente['repli']
+        print('KLODY_PERSONNAGE_NOTE corps sculpté NON vérifié : Z-Anatomy absente')
+    else:
+        blocs = {b: len(getattr(bpy.data, b)) for b in mod._BANQUES}
+        sc = mod.create_human_figure(name='Sculpte', location_x=-1.0, output_path=f'{tmp}/sculpte.png')
+        corps = scene.objects['Sculpte']
+        checks['sculpte_ok'] = sc['status'] == 'ok' and sc['style'] == 'sculpte' and 'repli' not in sc
+        checks['sculpte_une_piece'] = sc['pieces'] == ['Sculpte'] and len(corps.data.vertices) > 15000
+        checks['sculpte_vu'] = sc['apercu']['couverture_pct'] > 12.0
+        checks['sculpte_hauteur'] = abs(corps.dimensions.z - 1.80) < 0.01 and abs(corps.location.x + 1.0) < 1e-6
+        import bmesh
+        bm = bmesh.new(); bm.from_mesh(corps.data)
+        ouvertes = sum(1 for e in bm.edges if e.is_boundary); bm.free()
+        checks['sculpte_ferme'] = ouvertes < 30
+        apres = {b: len(getattr(bpy.data, b)) for b in mod._BANQUES}
+        # Restent : 1 objet, 1 maillage, 1 matériau (argile). Aucune plaque, aucun parent.
+        checks['chargement_nettoye'] = (apres['objects'] - blocs['objects'], apres['meshes'] - blocs['meshes'],
+                                        apres['materials'] - blocs['materials'], apres['collections'] - blocs['collections']) == (1, 1, 1, 0)
+        complet = mod.create_human_figure(name='Complet', full_anatomy=True, location_x=-2.0, preview=False)
+        checks['anatomie_complete_plus_de_matiere'] = len(scene.objects['Complet'].data.vertices) > len(corps.data.vertices)
+        faux = mod.create_human_figure(name='Faux', library_blend=f'{tmp}/absent.blend', preview=False)
+        checks['chemin_absent_retombe_sur_la_bibliotheque'] = faux['style'] == 'sculpte'
     # Aperçu d'un personnage nommé : l'autre ne compte pas, et redevient rendu ensuite.
     checks['autres_objets_retablis'] = not any(o.hide_render for o in scene.objects)
 
