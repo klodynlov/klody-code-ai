@@ -26,8 +26,9 @@ import lancement
 
 lancement.installer(connection)
 from asset_library_tools import TOOL_NAMES as ASSET_TOOLS, register as register_asset_tools
+import personnage_tools
 
-LOCAL_TOOLS = ASSET_TOOLS | {lancement.NOM_OUTIL}
+LOCAL_TOOLS = ASSET_TOOLS | personnage_tools.TOOL_NAMES | {lancement.NOM_OUTIL}
 
 mcp = FastMCP(
     "klody-blender",
@@ -36,7 +37,9 @@ mcp = FastMCP(
         "(or call launch_blender); never ask the user to open it. Inspect before changing it; preserve existing work. "
         "Execute Python only for the requested task. Assign JSON data to result. "
         "If an operation times out, inspect its state before retrying. "
-        "Use a small preview or submit a background job for long renders."
+        "Use a small preview or submit a background job for long renders. "
+        "After creating or changing objects, call render_preview and report success only "
+        "when its status is ok."
     ),
     host="127.0.0.1", port=8095,
     stateless_http=True, json_response=True,
@@ -48,6 +51,7 @@ async def configure():
     for name in sorted(enabled - LOCAL_TOOLS):
         importlib.import_module(f"blmcp.tools.{name}").register(mcp)
     register_asset_tools(mcp)
+    personnage_tools.register(mcp)
     lancement.register(mcp)
     registered = {tool.name for tool in await mcp.list_tools()}
     if missing := enabled - registered:
