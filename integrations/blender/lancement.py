@@ -47,14 +47,24 @@ def extension_repond(hote=HOTE, port=PORT, delai=1.0):
         return False
 
 
-def blender_tourne():
-    """Le processus Blender existe-t-il ? Signal indépendant de l'extension."""
+def blender_tourne(executer=subprocess.run):
+    """Le processus Blender existe-t-il ? Signal indépendant de l'extension.
+
+    On compare le chemin de l'EXÉCUTABLE (`ps -o comm=`), jamais la ligne de
+    commande. Vécu le 2026-12-13, au premier tour réel de bout en bout :
+    `pgrep -f Blender.app/Contents/MacOS/Blender` a répondu « oui », Blender
+    fermé — il avait trouvé un shell dont la commande CITAIT ce chemin. Le
+    serveur a alors affirmé « Blender est ouvert, extension arrêtée », n'a rien
+    lancé, et le modèle a fini par tenter `killall Blender`.
+    """
     try:
-        proc = subprocess.run(["pgrep", "-f", _MOTIF_PROCESSUS],
-                              capture_output=True, timeout=5)
+        proc = executer(["ps", "-Ao", "comm="], capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return False  # on ne sait pas : `open -a` tranchera
-    return proc.returncode == 0
+    if proc.returncode != 0:
+        return False
+    lignes = (proc.stdout or b"").decode("utf-8", "replace").splitlines()
+    return any(ligne.strip().endswith(_MOTIF_PROCESSUS) for ligne in lignes)
 
 
 _APPLIS = ("/Applications/Blender.app", "~/Applications/Blender.app")
@@ -122,8 +132,11 @@ def lancer_blender(attente=ATTENTE_S, *, repond=extension_repond,
             "deja_ouvert": True, "lance": False, "pret": False,
             "detail": (f"Blender est ouvert mais son extension « Klody MCP » n'écoute pas "
                        f"sur {HOTE}:{PORT} : son serveur est arrêté ou l'extension est "
-                       "désactivée (Préférences > Extensions). Blender n'a pas été "
-                       "relancé, pour ne perdre aucun travail en cours."),
+                       "désactivée. Blender reste ouvert tel quel : le fermer perdrait "
+                       "le travail non sauvegardé de l'utilisateur. Seule action utile : "
+                       "lui demander d'ouvrir, dans Blender, Edit > Preferences > "
+                       "Get Extensions/Add-ons > « Klody MCP » et de cliquer Start Server, "
+                       "puis rappeler le même outil."),
         }
     try:
         proc = executer(["open", "-a", "Blender"], capture_output=True, timeout=15)

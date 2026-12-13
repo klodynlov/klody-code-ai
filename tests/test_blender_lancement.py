@@ -90,7 +90,7 @@ class TestLancerBlender:
         etat, appels, h = _lancer(lambda: False, tourne=True)
         assert appels == []
         assert etat["deja_ouvert"] is True and etat["pret"] is False
-        assert "n'a pas été relancé" in etat["detail"]
+        assert "reste ouvert tel quel" in etat["detail"]
         assert h.t == 0.0
 
     def test_blender_introuvable(self):
@@ -108,6 +108,39 @@ class TestLancerBlender:
             raise subprocess.TimeoutExpired(cmd, 15)
         etat, _, _ = _lancer(lambda: False, executer=run)
         assert "15 s" in etat["erreur"]
+
+
+class TestBlenderTourne:
+    """Vécu au premier tour réel : `pgrep -f <chemin>` trouvait un shell dont la
+    commande CITAIT le chemin ⇒ « Blender est ouvert » alors qu'il était fermé."""
+
+    def _ps(self, sortie, code=0):
+        return lambda cmd, **kw: subprocess.CompletedProcess(cmd, code, sortie, b"")
+
+    def test_executable_blender_present(self):
+        ps = self._ps(b"/sbin/launchd\n/Applications/Blender.app/Contents/MacOS/Blender\n/bin/zsh\n")
+        assert lancement.blender_tourne(ps) is True
+
+    def test_un_processus_qui_cite_le_chemin_ne_compte_pas(self):
+        """`comm` ne porte que l'exécutable : le shell reste `/bin/zsh`."""
+        ps = self._ps(b"/bin/zsh\n/usr/bin/pgrep\n/Applications/Blender.app/Contents/PlugIns/x\n")
+        assert lancement.blender_tourne(ps) is False
+
+    def test_on_interroge_les_executables_pas_les_lignes_de_commande(self):
+        vus = []
+
+        def ps(cmd, **kw):
+            vus.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        lancement.blender_tourne(ps)
+        assert vus == [["ps", "-Ao", "comm="]]
+
+    def test_ps_en_panne_ne_dit_pas_ouvert(self):
+        assert lancement.blender_tourne(self._ps(b"", code=1)) is False
+
+        def absent(cmd, **kw):
+            raise FileNotFoundError("ps")
+        assert lancement.blender_tourne(absent) is False
 
 
 class TestConfirmationMacOS:
