@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 _RUNTIME = Path(__file__).with_name('personnage_runtime.py')
-TOOL_NAMES = {'create_human_figure', 'render_preview'}
+TOOL_NAMES = {'create_human_figure', 'list_human_assets', 'render_preview'}
 
 
 def make_code(operation, arguments):
@@ -24,7 +24,9 @@ def register(mcp, send_code=None):
     @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
     def create_human_figure(name: str = '', gender: str = 'homme', height_m: float = 1.80,
                             style: str = 'sculpte', age_years: float = 25.0, muscle: float = 0.7,
-                            weight: float = 0.5, rig: bool = False, full_anatomy: bool = False,
+                            weight: float = 0.5, rig: bool = False, dressed: bool = False,
+                            outfit: str = '', skin: str = '', hair: str = '', clothes: list[str] | None = None,
+                            full_anatomy: bool = False,
                             location_x: float = 0.0, location_y: float = 0.0,
                             replace: bool = False, output_path: str = '') -> dict:
         """Crée un personnage humain 3D complet : homme ou femme, corps, mannequin, bonhomme.
@@ -37,6 +39,15 @@ def register(mcp, send_code=None):
           age_years (1-90), muscle (0-1) et weight (0-1, corpulence) ; rig=true ajoute un
           squelette pour le poser. Choisi d'office pour gender='femme', un enfant, une
           personne âgée, mince ou forte.
+          HABILLÉ / RÉALISTE : dressed=true donne peau, yeux, cheveux, tenue et chaussures
+          par défaut (et passe d'office en 'modulable'). outfit choisit la tenue complète et
+          suffit à habiller : 'costume' (veste et cravate, tailleur : homme ou femme
+          d'affaires, élégant), 'decontracte' (sweat et jean), 'sport', 'travail'.
+          Pour le reste : skin (ex.
+          'young_african_female', 'old_asian_male' : âge young|middleage|old, type
+          african|asian|caucasian, sexe male|female), hair (ex. 'short02', 'long01',
+          'afro01', 'ponytail01'), clothes (liste, ex. ['male_elegantsuit01', 'shoes01']).
+          Un morceau de nom suffit s'il est unique ; list_human_assets donne tous les noms.
         - 'articule' : mannequin habillé de 16 pièces géométriques (tête, cou, torse, bras,
           avant-bras, mains, cuisses, jambes, pieds) qui pivotent sur leurs articulations.
         Retire le cube du fichier de démarrage, cadre la vue 3D, rend un aperçu PNG et MESURE
@@ -44,14 +55,24 @@ def register(mcp, send_code=None):
         status 'vide' = rien de visible, à corriger avant de répondre. `repli` dit quand le
         style demandé n'a pas pu être servi. height_m : taille en mètres. name vide = « Homme »
         ou « Femme » selon gender. Un name déjà créé
-        est réutilisé (replace=true le reconstruit, par exemple pour changer de style).
+        est réutilisé tel quel si la demande est identique, et reconstruit si elle diffère.
         """
         # Pas de locals() : dans une fermeture il embarque `send_code` lui-même.
         arguments = {'name': name, 'gender': gender, 'height_m': height_m, 'style': style,
                      'age_years': age_years, 'muscle': muscle, 'weight': weight, 'rig': rig,
+                     'dressed': dressed, 'outfit': outfit, 'skin': skin, 'hair': hair, 'clothes': clothes or [],
                      'full_anatomy': full_anatomy, 'location_x': location_x,
                      'location_y': location_y, 'replace': replace, 'output_path': output_path}
         return send_code(make_code('create_human_figure', arguments), strict_json=True)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True))
+    def list_human_assets() -> dict:
+        """Liste les peaux, coiffures et vêtements installés pour create_human_figure.
+
+        Renvoie `skins`, `hair` et `clothes` : les noms exacts à passer aux arguments skin,
+        hair et clothes. status 'indisponible' = packs absents, seul le corps nu existe.
+        """
+        return send_code(make_code('list_human_assets', {}), strict_json=True)
 
     @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
     def render_preview(output_path: str = '', object_names: list[str] | None = None,

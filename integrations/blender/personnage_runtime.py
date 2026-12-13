@@ -20,6 +20,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import json
 from mathutils import Matrix, Vector
 
 _CLE = 'klody_personnage'
@@ -27,6 +28,11 @@ _HAUTEUR_REF = 1.80
 # Sous ce taux de pixels couverts, l'image est dite vide. Le personnage cadré
 # en couvre ~20 % ; l'incident en couvrait 0.
 _COUVERTURE_MIN = 0.005
+_ECART_MIN = 0.6    # deux personnages plus proches que ça se traversent
+_PAS_DE_COTE = 1.2
+_CADRAGE_OK = ('Objets entiers et centrés, cadrés au plus serré. couverture_pct est une surface : '
+               'une silhouette debout en remplit 10 à 25 %, c\'est le cadrage CORRECT. '
+               'Ne pas recadrer, déplacer la caméra ni changer l\'échelle.')
 # Origine monde de chaque pièce pendant la construction (nom d'objet → Vector).
 _ORIGINES = {}
 
@@ -139,6 +145,7 @@ def _descendants(obj):
 
 def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
                         age_years=25.0, muscle=0.7, weight=0.5, rig=False,
+                        dressed=False, outfit='', skin='', hair='', clothes=None,
                         full_anatomy=False, location_x=0.0, location_y=0.0, replace=False,
                         preview=True, output_path='', library_blend=''):
     """Build a human figure (sculpted body or articulated mannequin), frame it, render it, judge the image."""
@@ -159,10 +166,18 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
     scene = bpy.context.scene
     existant = bpy.data.objects.get(name)
     deja_present = False
+    reconstruit = False
+    demande = json.dumps([gender, round(height_m, 3), style, age_years, muscle, weight, bool(rig),
+                          bool(dressed), outfit.strip().casefold(), skin.strip(), hair.strip(),
+                          list(clothes or ()), bool(full_anatomy)], ensure_ascii=False)
     if existant is not None:
         if not existant.get(_CLE):
             raise ValueError(f'Un objet {name!r} existe déjà et n\'est pas un personnage Klody : '
                              'choisir un autre name.')
+        # Vécu : rappelé avec une autre tenue sous le même nom, l'outil rendait l'ancien
+        # personnage avec « ok ». Une demande DIFFÉRENTE le reconstruit ; identique, non.
+        if not replace and existant.get('klody_demande', demande) != demande:
+            replace = reconstruit = True
         if replace:
             for obj in list(_descendants(existant))[::-1]:
                 bpy.data.objects.remove(obj, do_unlink=True)
@@ -171,34 +186,54 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
             # Un appel rejoué après un délai dépassé ne duplique pas le personnage.
             deja_present = True
     cube_retire = False
+    decale = False
     if existant is None:
         cube = _cube_par_defaut(scene)
         if cube is not None:
             bpy.data.objects.remove(cube, do_unlink=True)
             cube_retire = True
         position = Vector((location_x, location_y, 0.0))
+        # Vécu : deux demandes de suite posaient le second personnage DANS le premier.
+        occupees = [o.location for o in scene.objects if o.get(_CLE) and o.parent is None]
+        while any((position - autre).length < _ECART_MIN for autre in occupees):
+            position.x += _PAS_DE_COTE
+            decale = True
         # Le style demandé d'abord, puis le suivant : chaque renoncement est NOMMÉ.
         renoncements = []
-        for essai in _ORDRE_DES_STYLES[style]:
+        ordre = _ORDRE_DES_STYLES[style]
+        outfit = outfit.strip().casefold()
+        if outfit and outfit not in _TENUES:
+            raise ValueError(f'outfit doit valoir {sorted(_TENUES)} ou rester vide, reçu {outfit!r}')
+        tenue_voulue = bool(dressed or outfit or skin.strip() or hair.strip() or clothes)
+        if tenue_voulue and style == 'sculpte':
+            # Peau, cheveux et vêtements n'existent que pour le corps MPFB.
+            renoncements.append('style sculpte sans peau ni vêtements')
+            ordre = _ORDRE_DES_STYLES['modulable']
+        for essai in ordre:
             try:
                 if essai == 'sculpte':
                     if gender != 'homme':
                         raise LookupError('le corps sculpté Z-Anatomy n\'existe qu\'en homme')
                     existant = _corps_sculpte(scene, name, height_m, position, full_anatomy, library_blend)
                 elif essai == 'modulable':
+                    tenue = _tenue_mpfb(gender, age_years, dressed, outfit, skin, hair, clothes) \
+                        if tenue_voulue else None
                     existant = _corps_modulable(scene, name, gender, height_m, position,
-                                                age_years, muscle, weight, rig)
+                                                age_years, muscle, weight, rig, tenue)
                 else:
                     existant = _construire(scene, name, gender, height_m, position)
                 existant['klody_style'] = essai
                 break
             except LookupError as ex:
                 renoncements.append(f'style {essai} indisponible ({ex})')
+        existant['klody_demande'] = demande
         if renoncements:
             existant['klody_repli'] = ' ; '.join(renoncements) + f" : style {existant['klody_style']} construit."
     pieces = sorted(o.name for o in _descendants(existant) if o.type == 'MESH')
     resultat = {
         'status': 'ok', 'personnage': existant.name, 'deja_present': deja_present,
+        'reconstruit': reconstruit,
+        'position': [round(c, 2) for c in existant.location[:2]],
         'style': existant.get('klody_style', 'articule'),
         'genre': existant.get('klody_genre', gender),
         'hauteur_m': round(existant.get('klody_hauteur_m', height_m), 3),
@@ -210,6 +245,9 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
         resultat['source'] = 'Corps MPFB / MakeHuman (maillage de base CC0), morphologie réglable.'
         resultat['morphologie'] = {c: round(existant.get(f'klody_{c}', 0.0), 2)
                                    for c in ('age_years', 'muscle', 'weight')}
+        if existant.get('klody_tenue'):
+            resultat['tenue'] = json.loads(existant['klody_tenue'])
+            resultat['source'] += ' Peau, cheveux et vêtements : packs MakeHuman (CC0).'
         squelette = existant if existant.type == 'ARMATURE' else None
         resultat['squelette'] = (
             f'{squelette.name} ({len(squelette.data.bones)} os) : poser par ses pose.bones.'
@@ -217,6 +255,8 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
     else:
         resultat['articulations'] = ('Chaque pièce pivote autour de son origine '
                                      '(épaule, coude, hanche, genou…).')
+    if decale:
+        resultat['decale'] = 'Emplacement déjà occupé par un autre personnage : posé à côté.'
     if existant.get('klody_repli'):
         resultat['repli'] = existant['klody_repli']
     resultat['vues_3d_cadrees'] = _montrer_dans_la_vue(existant)
@@ -230,9 +270,9 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
             resultat['message'] = (
                 f"Personnage {existant.name!r} créé (style {resultat['style']}, "
                 f"{len(pieces)} pièce(s)) et VU dans l'aperçu "
-                f"{apercu['fichier']} ({apercu['couverture_pct']} % de l'image). "
-                "Donner ce chemin à l'utilisateur ; l'aperçu est fait, inutile de rappeler "
-                "render_preview tant que rien ne change.")
+                f"{apercu['fichier']}, entier et cadré au plus serré. "
+                "Donner ce chemin à l'utilisateur. C'est terminé : l'aperçu est fait et vérifié, "
+                "ne pas refaire de rendu ni déplacer la caméra sans demande.")
     return resultat
 
 
@@ -277,7 +317,89 @@ def _hauteur_visible(obj):
     return max(zs) - min(zs)
 
 
-def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle, weight, rig):
+_RAYONS_MPFB = {'skins': 'mhmat', 'hair': 'mhclo', 'clothes': 'mhclo', 'eyes': 'mhclo',
+                'eyebrows': 'mhclo', 'eyelashes': 'mhclo'}
+# Tenue par défaut de dressed=true, par genre : (cheveux, vêtements). Vérifiée à l'image.
+_CHEVEUX_PAR_DEFAUT = {'homme': 'short02', 'femme': 'ponytail01'}
+# Tenues complètes nommées en clair. Vécu au tour réel : « en costume » rendait sweat et
+# jean, le modèle ayant passé dressed=true sans choisir de vêtement.
+_TENUES = {
+    'decontracte': {'homme': ('male_casualsuit02', 'shoes02'), 'femme': ('female_casualsuit01', 'shoes04')},
+    'costume': {'homme': ('male_elegantsuit01', 'shoes01'), 'femme': ('female_elegantsuit01', 'shoes04')},
+    'sport': {'homme': ('male_casualsuit04', 'shoes02'), 'femme': ('female_sportsuit01', 'shoes02')},
+    'travail': {'homme': ('male_worksuit01', 'shoes02'), 'femme': ('female_casualsuit02', 'shoes04')},
+}
+
+
+def _catalogue_mpfb(rayon):
+    """{nom: fichier} des assets installés d'un rayon (packs MakeHuman compris)."""
+    import importlib
+
+    _services_mpfb()
+    assets = importlib.import_module(f'{_MODULE_MPFB}.services.assetservice').AssetService
+    extension = _RAYONS_MPFB[rayon]
+    trouves = {}
+    for racine in assets.get_asset_roots(rayon):
+        for fichier in sorted(Path(racine).rglob(f'*.{extension}')):
+            trouves.setdefault(fichier.stem, str(fichier))
+    return trouves
+
+
+def _choisir(rayon, demande):
+    """Le (nom, fichier) d'un asset demandé : nom exact, sinon seul nom qui commence par lui ou le contient."""
+    import difflib
+
+    catalogue = _catalogue_mpfb(rayon)
+    if not catalogue:
+        raise LookupError(f'aucun asset « {rayon} » : packs MakeHuman non installés')
+    cle = '_'.join(demande.strip().casefold().split())
+    if cle in catalogue:
+        return cle, catalogue[cle]
+    contenant = [n for n in catalogue if cle in n]
+    # Le début du nom d'abord : « male_… » est aussi contenu dans « female_… ».
+    for candidats in ([n for n in contenant if n.startswith(cle)], contenant):
+        if len(candidats) == 1:
+            return candidats[0], catalogue[candidats[0]]
+    proches = contenant[:12] or difflib.get_close_matches(cle, catalogue, 8, 0.4)
+    raise ValueError(f'{rayon} {demande!r} introuvable ou ambigu. Proches : {proches}. '
+                     'list_human_assets donne tous les noms.')
+
+
+def _tenue_mpfb(gender, age_years, dressed, outfit, skin, hair, clothes):
+    """Résout peau, cheveux et vêtements AVANT de créer le corps : un nom faux ne laisse rien."""
+    sexe = 'male' if gender == 'homme' else 'female'
+    age = 'young' if age_years < 40 else 'middleage' if age_years < 65 else 'old'
+    # Sans peau nommée : celle de l'âge et du genre. Le type est à choisir par `skin`.
+    peau = _choisir('skins', skin if skin.strip() else f'{age}_caucasian_{sexe}')
+    habille = dressed or bool(outfit)
+    cheveux_defaut = _CHEVEUX_PAR_DEFAUT[gender]
+    vetements_defaut = _TENUES[outfit or 'decontracte'][gender]
+    pieces = [('Eyes', _choisir('eyes', 'low-poly')), ('Eyebrows', _choisir('eyebrows', 'eyebrow001')),
+              ('Eyelashes', _choisir('eyelashes', 'eyelashes01'))]
+    cheveux = hair.strip() or (cheveux_defaut if habille else '')
+    if cheveux:
+        pieces.append(('Hair', _choisir('hair', cheveux)))
+        cheveux = pieces[-1][1][0]
+    vetements = []
+    for demande in (clothes or (vetements_defaut if habille else ())):
+        pieces.append(('Clothes', _choisir('clothes', demande)))
+        vetements.append(pieces[-1][1][0])
+    return {'peau': peau, 'cheveux': cheveux, 'vetements': vetements, 'pieces': pieces}
+
+
+def list_human_assets():
+    """Names of the installed MPFB skins, hair and clothes."""
+    try:
+        rayons = {r: sorted(_catalogue_mpfb(r)) for r in ('skins', 'hair', 'clothes')}
+    except LookupError as ex:
+        return {'status': 'indisponible', 'message': f'{ex} : seul le corps sans tenue est possible.'}
+    if not any(rayons.values()):
+        return {'status': 'indisponible', 'message': 'Packs MakeHuman non installés.'}
+    return {'status': 'ok', **rayons,
+            'message': 'Noms à passer à create_human_figure (skin, hair, clothes).'}
+
+
+def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle, weight, rig, tenue=None):
     """Corps MPFB (MakeHuman) : homme ou femme, âge, musculature et corpulence réglables.
 
     Installé le 2026-12-13 à la demande de l'utilisateur, pour ce que Z-Anatomy ne
@@ -301,8 +423,9 @@ def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle,
         maillage = corps.data
         bpy.data.objects.remove(corps, do_unlink=True)
         bpy.data.meshes.remove(maillage)
-    corps.data.materials.clear()
-    corps.data.materials.append(_materiau('Argile', (0.62, 0.62, 0.62)))
+    if tenue is None:
+        corps.data.materials.clear()
+        corps.data.materials.append(_materiau('Argile', (0.62, 0.62, 0.62)))
     for face in corps.data.polygons:
         face.use_smooth = True
     lissage = corps.modifiers.new('Lissage', 'SUBSURF')
@@ -316,6 +439,14 @@ def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle,
         racine = squelette
         racine.data.name = name
     racine.name = name
+    if tenue is not None:
+        # Après le squelette : chaque pièce s'y rattache et suit la pose.
+        humain.set_character_skin(tenue['peau'][1], corps, skin_type='MAKESKIN')
+        for genre_piece, (_nom, fichier) in tenue['pieces']:
+            humain.add_mhclo_asset(fichier, corps, asset_type=genre_piece)
+        racine['klody_tenue'] = json.dumps({
+            'peau': tenue['peau'][0], 'cheveux': tenue['cheveux'],
+            'vetements': tenue['vetements']}, ensure_ascii=False)
     corps.data.name = corps.name
     racine.location = position
     racine[_CLE] = True
@@ -549,6 +680,9 @@ def _montrer_dans_la_vue(racine):
             # Marge large : la vue est souvent bien plus large que haute.
             vue.view_distance = (maxi - mini).length * 1.45
             area.tag_redraw()
+            if racine.get('klody_tenue') and area.spaces.active.shading.type == 'SOLID':
+                # Vécu : en ombrage « solide », peau et vêtements s'affichent en gris.
+                area.spaces.active.shading.type = 'MATERIAL'
             cadrees += 1
     return cadrees
 
@@ -594,6 +728,9 @@ def render_preview(output_path='', object_names=None, use_scene_camera=False, si
         Path(tempfile.gettempdir()) / 'klody_blender' / f'apercu_{objets[0].name}.png')
     if object_names and not output_path:
         chemin = chemin.with_name(f'apercu_{object_names[0]}.png')
+    if use_scene_camera and not output_path:
+        # Autre fichier : vécu, un rendu raté par la caméra de la scène écrasait l'aperçu vérifié.
+        chemin = chemin.with_name(f'{chemin.stem}_camera_scene.png')
     if chemin.suffix.lower() != '.png':
         chemin = chemin.with_suffix('.png')
     chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -725,6 +862,10 @@ def render_preview(output_path='', object_names=None, use_scene_camera=False, si
             + " Rien n'est à montrer à l'utilisateur tant que ce taux reste nul.")
     else:
         resultat['status'] = 'ok'
+        if not use_scene_camera:
+            # Vécu : le modèle lisait « 18 % » comme « trop petit », déplaçait la caméra, puis
+            # agrandissait le personnage ×2. Le taux mesure une SURFACE : le dire.
+            resultat['cadrage'] = _CADRAGE_OK
     return resultat
 
 

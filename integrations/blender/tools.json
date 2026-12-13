@@ -1,6 +1,7 @@
 [
   "launch_blender",
   "create_human_figure",
+  "list_human_assets",
   "render_preview",
   "list_asset_library_assets",
   "import_asset_collection",

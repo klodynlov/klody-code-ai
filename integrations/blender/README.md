@@ -151,7 +151,7 @@ dépend de la morphologie : le corps est mesuré puis refait à l'échelle.
   maillage MPFB porte des aides masquées par un modificateur, qui élargissaient
   le cadre.
 
-Contrôle en vrai Blender : 37 vérifications (femme, taille, corpulence mesurée
+Contrôle en vrai Blender (à cette date) : 37 vérifications (femme, taille, corpulence mesurée
 au tour de taille, squelette, rejeu sans doublon, remplacement).
 
 Tour réel (Blender fermé, « crée moi une femme sportive de 1m70 en 3D, avec un
@@ -160,3 +160,46 @@ muscle=0.85, rig=true, style='modulable', weight=0.3)` dès le premier appel.
 Vu en regardant : l'objet s'appelait « Homme » (nom par défaut fixe ; il suit
 désormais `gender`), et la vue 3D se centrait sur les pieds dès qu'il y avait un
 squelette (boîte englobante lue avant mise à jour de la couche de vue).
+
+## Peaux, cheveux, vêtements — 13 décembre 2026
+
+Demandé par l'utilisateur une fois le corps modulable en place. Huit packs
+officiels MakeHuman (tous CC0, 837 Mo) sont extraits dans le dossier de données
+de MPFB (`…/Blender/5.1/extensions/.user/blender_org/mpfb/data`) :
+`makehuman_system_assets`, `skins01`, `hair01`, `shirts01`, `pants01`,
+`dress01`, `underwear01`, `shoes01`, depuis
+`https://files.makehumancommunity.org/asset_packs/<pack>/<pack>_cc0.zip`.
+46 peaux, 35 coiffures, 89 vêtements.
+
+- `create_human_figure(dressed=true)` : peau, yeux, sourcils, cils, cheveux,
+  tenue et chaussures par défaut selon le genre. `skin`, `hair`, `clothes`
+  choisissent ; `list_human_assets` donne les noms.
+- Une tenue demandée sans style passe en `modulable` : le corps sculpté n'en a
+  pas, et `repli` le dit.
+- **Les noms sont résolus AVANT de créer le corps** : un nom faux lève une
+  erreur qui cite les noms proches et ne laisse aucun objet dans la scène.
+- **Nom partiel** : le début du nom gagne sur le simple « contient ». Vécu au
+  premier essai : `male_elegantsuit` jugé ambigu, parce que contenu dans
+  `female_elegantsuit01`.
+- La tenue est posée APRÈS le squelette : chaque pièce s'y rattache.
+- Packs absents : `dressed=true` retombe sur le mannequin `articule` (qui est
+  habillé), nommé dans `repli`.
+
+- `outfit` nomme la tenue complète en clair : `costume`, `decontracte`,
+  `sport`, `travail`.
+
+Quatre défauts trouvés en rejouant de vraies demandes (« un homme d'affaires
+noir d'une cinquantaine d'années en costume ») et en regardant les images :
+
+| vu | cause | remède |
+|---|---|---|
+| « en costume » ⇒ sweat et jean | `dressed=true` sans vêtement choisi | argument `outfit` |
+| rappelé avec une autre tenue : ancien personnage rendu, `ok` | un `name` existant était réutilisé quoi qu'on demande | demande différente ⇒ reconstruit (`reconstruit: true`) ; identique ⇒ réutilisé |
+| fenêtre Blender grise | ombrage « solide » sans textures | vue passée en aperçu des matériaux quand il y a une tenue |
+| 20 appels, caméra déplacée, personnage agrandi ×2, aperçu écrasé | le modèle lisait `couverture_pct: 18` comme « trop petit » | le résultat dit `cadrage` correct (une silhouette debout couvre 10 à 25 %) ; un rendu par la caméra de la scène écrit un AUTRE fichier |
+
+Un nouveau personnage demandé sur un emplacement occupé est posé à côté
+(`decale`), vu aussi à l'image : deux demandes de suite se superposaient.
+
+Contrôle en vrai Blender : 59 vérifications. Défaut connu, vu à l'image : le
+jean de `female_casualsuit01` laisse voir la peau aux chevilles.
