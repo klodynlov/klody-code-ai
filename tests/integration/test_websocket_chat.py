@@ -12,6 +12,7 @@ Deux scénarios :
 """
 from __future__ import annotations
 
+import json
 from typing import ClassVar
 
 import pytest
@@ -683,3 +684,38 @@ class TestRepliCoder:
             ws.send_json({"type": "chat", "content": "salut"})
             _drain_until(ws, "error")
         assert FakeOpenAI.modeles == [repli_actif, repli_actif]
+
+
+class TestApercuBlenderDansLeChat:
+    """Vécu le 2026-12-13 : le personnage est créé, et le chat n'affiche qu'un
+    chemin `/var/folders/…png`. Le résultat d'outil rendu au modèle par le
+    WebSocket doit porter l'image markdown servie par l'API."""
+
+    def test_le_modele_recoit_l_image_a_recopier(self, chat_client, monkeypatch, tmp_path):
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+        dossier = tmp_path / "klody_blender"
+        dossier.mkdir()
+        image = dossier / "apercu_Homme.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        # Chemin APRÈS la troncature (3000) : la note se calcule sur le résultat entier.
+        resultat = json.dumps({"status": "ok", "bourre": "x" * 4000, "apercu": {"chemin": str(image)}})
+        from agent.orchestrator import Orchestrator
+        monkeypatch.setattr(Orchestrator, "_execute_tool", lambda self, nom, args: resultat)
+        FakeOpenAI._turns = [
+            _tool_turn("call_1", "mcp__blender__render_preview", "{}"),
+            _text_turn("Voilà"),
+        ]
+        with chat_client.websocket_connect(WS_URL) as ws:
+            _connect_ready(ws)
+            ws.send_json({"type": "chat", "content": "montre la scène"})
+            _drain_until(ws, "done")
+        vus = _tool_messages(FakeOpenAI.captured)
+        assert any(
+            "![Aperçu apercu_Homme](http://127.0.0.1:8000/api/blender/apercu/apercu_Homme.png?v=" in c
+            for c in vus
+        ), vus
+        # Et la route sert bien cette image à l'app.
+        reponse = chat_client.get("/api/blender/apercu/apercu_Homme.png")
+        assert reponse.status_code == 200
+        assert reponse.headers["content-type"] == "image/png"
+        assert reponse.content == image.read_bytes()

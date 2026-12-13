@@ -60,7 +60,7 @@ from agent.texte_vocal import sans_markdown
 from tools.skills import delete_skill, load_skills
 from tools.vision import _IMAGE_EXTS  # whitelist exts partagée avec analyser_image (source unique)
 
-from api import metrics as _metrics
+from api import apercu_blender as _apercu_blender, metrics as _metrics
 from api.garde_origine import ORIGINES_UI, GardeOrigine
 from api.montre import installer as _installer_montre
 from api.streaming import StopGeneration, make_stream_api
@@ -181,6 +181,7 @@ app.add_middleware(GardeOrigine)
 # lecture seule. Seule partie de l'API que `tailscale serve` expose
 # (`--set-path /klody` → `/api/montre`). Détail dans api/montre.py.
 _installer_montre(app)
+_apercu_blender.installer(app)
 
 # Sessions actives par WebSocket
 _sessions: dict[str, ConversationMemory] = {}
@@ -1291,7 +1292,10 @@ def _build_streaming_orchestrator(
         preview = truncated[:600] + "…" if len(truncated) > 600 else truncated
         if emit_ui:
             _put({"type": "tool_result", "name": tool_name, "content": preview})
-        return truncated
+        # Aperçu Blender : l'app n'ouvre pas un chemin local, elle affiche une
+        # image markdown servie par cette API. Ajouté APRÈS la troncature (le
+        # lien ne doit jamais être coupé) et calculé sur le résultat entier.
+        return truncated + _apercu_blender.note_pour_le_chat(tool_name, result)
 
     orch._execute_tool = execute_with_events
 

@@ -203,3 +203,29 @@ Un nouveau personnage demandé sur un emplacement occupé est posé à côté
 
 Contrôle en vrai Blender : 59 vérifications. Défaut connu, vu à l'image : le
 jean de `female_casualsuit01` laisse voir la peau aux chevilles.
+
+## L'aperçu s'affiche dans le chat de l'app — 13 décembre 2026
+
+Rejoué par le WebSocket de l'app (`/api/ws`, validation comprise) : « crée moi un
+homme en costume » réussit en 21 s, un seul appel — et le chat n'affichait que
+`/var/folders/…/apercu_Homme.png`, un chemin que l'app ne sait pas ouvrir.
+
+Deux pièces, côté API (`api/apercu_blender.py`), sans toucher à l'app :
+
+- `GET /api/blender/apercu/<nom>.png` sert les aperçus de `$TMPDIR/klody_blender/`
+  et rien d'autre (nom exact pris dans le dossier, PNG seulement, liens
+  symboliques écartés, `Cache-Control: no-store`) ;
+- le résultat d'un outil `mcp__blender__*` rendu au modèle par le WebSocket se
+  termine par l'image markdown à recopier. L'adresse porte la date de
+  modification du fichier : `apercu_Homme.png` est réécrit sous le même nom.
+
+Un `output_path` hors de ce dossier ne reçoit pas de lien (la route ne le
+servirait pas). La CLI et le canal iMessage ne reçoivent pas la ligne : une
+adresse `127.0.0.1` n'y servirait à rien. `KLODY_API_URL` change l'adresse
+annoncée (défaut `http://127.0.0.1:8000`, celle que l'app a en dur).
+
+Essai réel (API de la branche sur :8001, routeur et `brain` réels) : « une femme
+en tenue de sport » ⇒ 37,9 s, un appel, l'image markdown en tête de la réponse,
+image servie identique au fichier. ⚠️ Non vérifié dans la fenêtre de l'app
+elle-même avant déploiement : son chat rend le markdown par `react-markdown`,
+dont le rendu d'image par défaut n'a pas été regardé à l'écran.
