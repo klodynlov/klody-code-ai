@@ -1,4 +1,5 @@
 [
+  "launch_blender",
   "list_asset_library_assets",
   "import_asset_collection",
   "execute_blender_code",

@@ -44,3 +44,16 @@ Les mots Z-Anatomy et Human Generator chargent désormais le serveur Blender mê
 sans le mot « Blender ». Une consigne ciblée rappelle à brain/coder que les assets
 s’importent par script. Après mise à jour, relancer le service blender-mcp et
 l’API Klody inactive pour vider son cache de découverte MCP.
+
+## Blender fermé : ouverture automatique — 13 décembre 2026
+
+`lancement.py` enveloppe `send_code`, passage obligé de tous les outils : connexion
+refusée sur :9876 ⇒ `open -a Blender`, attente de l'extension (30 s au plus), appel
+rejoué une fois, avec `klody_note` (« scène de démarrage »). Seul un REFUS est rejoué ;
+un délai dépassé jamais (le code tourne peut-être encore). Outil explicite :
+`launch_blender` (20 outils au total). Le paragraphe « Si Blender est fermé… Ouvrir
+Blender » plus haut ne vaut plus que pour deux cas, nommés par le serveur :
+extension arrêtée dans un Blender ouvert (jamais relancé : travail non sauvegardé),
+et fenêtre macOS de première ouverture (« app téléchargée d'Internet »), que seul
+l'utilisateur peut accepter. Tests : `tests/test_blender_lancement.py`.
+Déploiement : relancer `com.klody.blender-mcp` puis `com.klody.api`.

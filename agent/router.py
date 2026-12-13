@@ -24,6 +24,7 @@ from config import LLM_API_KEY, LLM_BASE_URL, LLM_HTTP_TIMEOUT, LLM_MAX_RETRIES,
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ValidationError
+from tools.context_selection import SERVER_ALIASES, matches, normalize
 
 from agent.erreurs_llm import resume_exception
 
@@ -122,6 +123,31 @@ _PLANNER_MEDIUM_TYPES = (
 # 22/07 : mort sur « Limite d'itérations: 6 », mélodie jamais posée.
 _MIN_DIFFICULTY = {"music": "medium"}
 _DIFFICULTY_ORDER = {"easy": 0, "medium": 1, "hard": 2}
+
+
+# `music` posé sur une demande qui nomme une application 3D et ne contient AUCUN
+# mot du son. Vécu le 2026-12-13 : « avec l'aide de Blender crée moi un homme en
+# 3D » classé music/hard ⇒ prompts/music.md (« tu produis dans REAPER… appelle
+# launch_reaper ») ⇒ le modèle appelle `mcp__reaper__launch_reaper`, outil qui
+# n'était même pas chargé (« Outil inconnu »). Rattrapage déterministe et étroit :
+# il faut l'application 3D nommée ET zéro vocabulaire sonore. `creative` =
+# généraliste + default.md, le type des sessions Blender déjà réussies.
+_APPLIS_3D = SERVER_ALIASES["blender"] + SERVER_ALIASES["unity"]
+_MOTS_DU_SON = (
+    "musique", "musical", "musicale", "chanson", "morceau", "melodie", "accord", "accords",
+    "basse", "beat", "bpm", "tempo", "midi", "piste", "pistes", "audio", "son", "sons",
+    "sonore", "instrument", "instrumental", "rythme", "mesures", "mineur", "majeur",
+    "wav", "mp3", "voix", "chant", "compose", "composer", "bande son", "bande-son",
+    "reaper", "ableton", "gadget", "sample", "samples", "mix", "mixage",
+)
+
+
+def _music_hors_son(task_type: str, user_prompt: str) -> bool:
+    """Vrai si `music` a été posé sur une demande 3D sans aucun mot du son."""
+    if task_type != "music":
+        return False
+    texte = normalize(user_prompt)
+    return matches(texte, _APPLIS_3D) and not matches(texte, _MOTS_DU_SON)
 
 
 def _decide_strategy(difficulty: Difficulty, task_type: TaskType) -> dict:
@@ -365,11 +391,17 @@ class Router:
                 logger.warning("Router: JSON invalide sur: %s", raw[:120])
                 return None
 
-        strategy = _decide_strategy(parsed.difficulty, parsed.task_type)
+        task_type: TaskType = parsed.task_type
+        reasoning = parsed.reasoning
+        if _music_hors_son(task_type, user_prompt):
+            logger.info("Router: music → creative (application 3D nommée, aucun mot du son)")
+            task_type = "creative"
+            reasoning = "[music→creative : application 3D, aucun mot du son] " + reasoning
+        strategy = _decide_strategy(parsed.difficulty, task_type)
         return RoutingDecision(
             difficulty=parsed.difficulty,
-            task_type=parsed.task_type,
-            reasoning=parsed.reasoning[:200],
+            task_type=task_type,
+            reasoning=reasoning[:200],
             raw_response=raw,
             **strategy,
         )
