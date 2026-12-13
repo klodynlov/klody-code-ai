@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
         checks['chargement_nettoye'] = (apres['objects'] - blocs['objects'], apres['meshes'] - blocs['meshes'],
                                         apres['materials'] - blocs['materials'], apres['collections'] - blocs['collections']) == (1, 1, 1, 0)
         complet = mod.create_human_figure(name='Complet', full_anatomy=True, location_x=-2.0, preview=False)
+        checks['anatomie_complete_sculptee'] = complet['style'] == 'sculpte'
         checks['anatomie_complete_plus_de_matiere'] = len(scene.objects['Complet'].data.vertices) > len(corps.data.vertices)
         faux = mod.create_human_figure(name='Faux', library_blend=f'{tmp}/absent.blend', preview=False)
         checks['chemin_absent_retombe_sur_la_bibliotheque'] = faux['style'] == 'sculpte'

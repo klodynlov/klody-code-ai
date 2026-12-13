@@ -216,7 +216,6 @@ def create_human_figure(name='Homme', gender='homme', height_m=1.80, style='scul
 
 
 _Z_ANATOMY_DEFAUT = '~/Library/Application Support/Blender/Asset Libraries/Z-Anatomy/assets/Z-Anatomy.blend'
-_HAUTEUR_Z_ANATOMY = 1.71
 _BANQUES = ('objects', 'meshes', 'curves', 'fonts', 'materials', 'collections', 'images',
             'textures', 'node_groups')
 
