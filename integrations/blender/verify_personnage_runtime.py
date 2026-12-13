@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
         checks['femme_hauteur'] = abs(mod._hauteur_visible(scene.objects['Femme']) - 1.65) < 0.01
         gras = mod.create_human_figure(name='Fort', style='modulable', weight=1.0, muscle=0.2, age_years=60,
                                        location_x=3.0, output_path=f'{tmp}/fort.png')
-        fin = mod.create_human_figure(name='Fin', style='modulable', weight=0.1, location_x=4.0, preview=False)
+        mod.create_human_figure(name='Fin', style='modulable', weight=0.1, location_x=4.0, preview=False)
 
         def tour_de_taille(nom):
             # Largeur à la taille (bande 0,9-1,1 m), bras exclus ; l'envergure, elle, ne bouge pas.
