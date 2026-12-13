@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
              if o.type == 'MESH' for c in o.bound_box]
     checks['hauteur_1m80'] = abs(max(c.z for c in coins) - 1.80) < 0.03 and abs(min(c.z for c in coins)) < 0.03
     tete, pied = scene.objects['Tete'], scene.objects['Pied_gauche']
-    checks['tete_en_haut_pieds_au_sol'] = tete.matrix_world.translation.z > 1.5 > 0.2 > pied.matrix_world.translation.z
+    checks['tete_en_haut_pieds_au_sol'] = tete.matrix_world.translation.z > 1.5 and pied.matrix_world.translation.z < 0.2
     checks['scene_retablie'] = avant == (scene.render.engine, scene.camera.name, scene.render.resolution_x,
                                           scene.render.film_transparent, scene.render.filepath)
     checks['aucun_temporaire'] = not [o.name for o in bpy.data.objects if o.name.startswith('Klody_')] \
