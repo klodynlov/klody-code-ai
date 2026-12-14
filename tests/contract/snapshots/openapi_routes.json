@@ -61,6 +61,15 @@
       "body_required": false
     }
   },
+  "/api/blender/apercu/{nom}": {
+    "GET": {
+      "params": [
+        "nom"
+      ],
+      "has_body": false,
+      "body_required": false
+    }
+  },
   "/api/status": {
     "GET": {
       "params": [],
