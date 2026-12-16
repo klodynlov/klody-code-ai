@@ -215,3 +215,14 @@ class TestMineur:
         asyncio.run(serveur.call_tool("create_human_figure", {"gender": "enfant"}))
         recus = _arguments_envoyes(envois[0][0])["create_human_figure"]
         assert recus["height_m"] == 0.0 and recus["age_years"] == 0.0 and recus["gender"] == "enfant"
+
+
+class TestChevilles:
+    """Vu à l'image le 2026-12-16 : la chaussette de la chaussure traversait le jean."""
+
+    def test_la_marge_au_dessus_de_l_ourlet_est_de_quinze_millimetres(self):
+        assert _bloc_pur("_MARGE_OURLET")["_MARGE_OURLET"] == 0.015
+
+    def test_le_masquage_est_branche_apres_les_vetements(self):
+        corps = RUNTIME[RUNTIME.index("def _corps_modulable("):RUNTIME.index("def _rentrer_sous_le_pantalon(")]
+        assert corps.index("humain.add_mhclo_asset(") < corps.index("_rentrer_sous_le_pantalon(chaussures, vetements, height_m)")
