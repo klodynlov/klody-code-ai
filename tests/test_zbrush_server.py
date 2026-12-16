@@ -60,6 +60,89 @@ class TestSquelette:
         compile(zs._code_objet("Cube3D", None, "BasicMaterial"), "<objet>", "exec")
 
 
+class _ZbcEnregistreur:
+    """Faux `zbrush.commands` : rejoue le code de create_creature, consigne l'ordre."""
+
+    def __init__(self, avec_classique=True):
+        self.appels: list[tuple] = []
+        self.avec_classique = avec_classique
+        self.outils = ["ZSphere"]
+
+    def exists(self, chemin):
+        return chemin != "Tool:Adaptive Skin:Use Classic Skinning" or self.avec_classique
+
+    def get(self, chemin):
+        return {"Document:Width": 800, "Document:Height": 600, "Transform:Edit": 1}.get(chemin, 0)
+
+    def set(self, chemin, valeur):
+        self.appels.append(("set", chemin, valeur))
+
+    def press(self, chemin):
+        self.appels.append(("press", chemin))
+        if chemin == "Tool:Adaptive Skin:Make Adaptive Skin":
+            self.outils.append("Skin_ZSphere")
+
+    def edit_zsphere(self, fonction, _garder):
+        fonction()
+
+    def get_zsphere(self, *_):
+        return 1
+
+    def add_zsphere(self, *_):
+        return 1
+
+    def set_zsphere(self, *_):
+        pass
+
+    def delete_zsphere(self, *_):
+        pass
+
+    def get_active_tool_path(self):
+        return self.outils[-1]
+
+    def get_tool_count(self):
+        return len(self.outils)
+
+    def get_tool_path(self, i):
+        return self.outils[i]
+
+    def set_color(self, *_):
+        pass
+
+    def canvas_click(self, *_):
+        pass
+
+    def query_mesh3d(self, _):
+        return [18148]
+
+
+class TestPeauClassique:
+    """Vécu le 2026-12-16 : l'Adaptive Skin MODERNE fige ZBrush (scorpion, 5/5)."""
+
+    def _rejouer(self, zbc):
+        code = zs._code_creature(zs.valider_squelette(_squelette()), 4, None, "SkinShade4")
+        env = {"zbc": zbc}
+        exec(compile(code, "<creature>", "exec"), env)  # nosec B102 — code généré par le serveur
+        return env["result"]
+
+    def test_classique_pose_avant_la_peau(self):
+        zbc = _ZbcEnregistreur()
+        res = self._rejouer(zbc)
+        classique = zbc.appels.index(("set", "Tool:Adaptive Skin:Use Classic Skinning", 1))
+        peau = zbc.appels.index(("press", "Tool:Adaptive Skin:Make Adaptive Skin"))
+        zsphere = zbc.appels.index(("press", "Tool:ZSphere"))
+        # Le réglage n'existe que l'outil ZSphere ACTIF : après lui, avant la peau.
+        assert zsphere < classique < peau
+        assert res["peau"] == "Skin_ZSphere"
+
+    def test_reglage_absent_ne_casse_pas_la_creation(self):
+        # Chemin renommé par une future version de ZBrush : la peau se fait quand même.
+        zbc = _ZbcEnregistreur(avec_classique=False)
+        res = self._rejouer(zbc)
+        assert not any(a[1] == "Tool:Adaptive Skin:Use Classic Skinning" for a in zbc.appels)
+        assert res["peau"] == "Skin_ZSphere"
+
+
 class TestRefusModal:
     @pytest.mark.parametrize("code", [
         'zbc.press("Tool:Surface:Noise")',
@@ -197,6 +280,16 @@ class TestPont:
         rep = zs._appel_brut({"op": "ping"}, delai=0.3)
         srv.close()
         assert rep["timeout"] is True and "MODAL" in rep["error"] and "zbrush_status" in rep["error"]
+
+    def test_delai_nomme_aussi_zbrush_fige(self):
+        # Vécu le 2026-12-16 : ZBrush figé (Adaptive Skin moderne), Klody demandait de
+        # fermer un dialogue inexistant. Indiscernables de l'extérieur (fil principal
+        # à 100 % CPU dans les deux cas, mesuré) : le message nomme les DEUX, fait
+        # demander à l'utilisateur, et ne laisse jamais Klody forcer l'arrêt.
+        msg = zs.message_delai(45)
+        assert "MODAL" in msg and "FIGÉ" in msg and "arrêt forcé" in msg
+        assert "Demander à l'utilisateur" in msg and "jamais lui-même" in msg
+        assert "plus fréquente" not in msg
 
     def test_reponse_lue(self, monkeypatch):
         srv = socket.socket()

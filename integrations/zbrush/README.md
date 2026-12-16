@@ -53,7 +53,21 @@ s'affichent dans le chat de l'app par `/api/zbrush/apercu/<nom>.png`
 - **Bouton ⇒ dialogue modal ⇒ pont muet.** `Tool:Surface:Noise` ouvre NoiseMaker ; ZBrush
   ne rend plus la main au timer jusqu'au clic sur OK. Refusés d'office :
   `Tool:Surface:Noise`, `Tool:Rename`, `LightBox`, `Tool:Load Tool`, `File:Open`,
-  `zbc.message_*`, `zbc.ask_*`. Un délai dépassé est NOMMÉ (« dialogue modal probable »).
+  `zbc.message_*`, `zbc.ask_*`.
+- **L'Adaptive Skin MODERNE fige ZBrush sur certains squelettes** (vécu le 2026-12-16 :
+  scorpion de 43 nœuds, 5/5, dès la densité 2, DynaMesh 0 ou 128). Deux rapports `.hang`
+  de macOS montrent la même pile : fil principal dans une boucle de ZBrush à 100 % CPU, GIL
+  tenu, pont muet ; seul `pkill -9` rend la main. Pas une règle locale du squelette (étoiles
+  de 51 nœuds, valence 8 : OK) : une combinaison d'ensemble. `Tool:Adaptive Skin:Use
+  Classic Skinning` = 1 peaule le même scorpion en 0,06 s, et un dragon identique au
+  moderne : `create_creature` le pose (réglage présent seulement outil ZSphere ACTIF).
+- **Délai dépassé : modal ou figé, indiscernables de l'extérieur.** Mesuré le 2026-12-16 :
+  NoiseMaker ouvert ⇒ fil principal de ZBrush à 100 % CPU, comme pendant le gel de la peau
+  (sa boucle modale tourne à vide) ; NoiseMaker est dessiné DANS la fenêtre principale,
+  aucune fenêtre de plus. Au repos, le fil principal est à ~8 % mais le processus à
+  130-260 % (pool de fils) : le %CPU du processus ne dit rien. Le message nomme donc les
+  deux causes et fait demander à l'utilisateur s'il voit un dialogue ; l'arrêt forcé se
+  propose, Klody ne le fait jamais. (Avant, il accusait toujours un modal.)
 - **ZBrush résout les chemins de façon LÂCHE.** Il ignore les sous-palettes inconnues
   quand le dernier composant nomme un bouton de premier niveau :
   `exists("Tool:Bidon:Bidule:GoZ")` = True. Vécu : `zbc.press("Tool:Selection:All")`
