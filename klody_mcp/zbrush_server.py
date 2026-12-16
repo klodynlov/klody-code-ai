@@ -29,7 +29,12 @@ Pièges relevés le 2026-12-16, à la mise au point sur ZBrush 2026.1.2 :
 - Certains boutons ouvrent un dialogue MODAL (`Tool:Surface:Noise` ouvre
   NoiseMaker) : ZBrush ne rend plus la main au timer, le pont se tait jusqu'à
   ce que quelqu'un clique. `execute_zbrush_code` refuse les appels connus pour
-  ça, et un délai dépassé le NOMME.
+  ça.
+- L'Adaptive Skin MODERNE boucle sans fin sur certains squelettes (scorpion de
+  43 nœuds) : fil principal à 100 % CPU, pont muet, seul un arrêt forcé le
+  libère. `create_creature` force l'algorithme classique. Vu de l'extérieur,
+  figé et modal sont indiscernables (fil principal à 100 % CPU dans les deux) :
+  un délai dépassé nomme les deux et fait demander à l'utilisateur ce qu'il voit.
 
 Démarrage :
     python -m klody_mcp.zbrush_server                              # stdio
@@ -130,11 +135,7 @@ def _appel_brut(requete: dict, delai: float = DELAI_APPEL_S) -> dict:
                     break
                 tampon += morceau
         except TimeoutError:
-            return {"ok": False, "error": (
-                f"ZBrush n'a pas répondu en {delai:.0f} s. Cause la plus fréquente : un "
-                "dialogue MODAL ouvert dans ZBrush (il faut le fermer à la main), ou un "
-                "calcul long encore en cours. Le code n'est PAS annulé : appeler "
-                "zbrush_status avant de relancer."), "timeout": True}
+            return {"ok": False, "error": message_delai(delai), "timeout": True}
     if not tampon:
         return {"ok": False, "error": "le pont ZBrush a fermé la connexion sans répondre"}
     return json.loads(tampon)
@@ -143,6 +144,28 @@ def _appel_brut(requete: dict, delai: float = DELAI_APPEL_S) -> dict:
 def _processus_zbrush() -> bool:
     r = subprocess.run(["/usr/bin/pgrep", "-x", "ZBrush"], capture_output=True, check=False)  # nosec B603
     return r.returncode == 0
+
+
+
+def message_delai(delai: float) -> str:
+    """Délai dépassé : nomme les DEUX causes et le seul signe qui les sépare.
+
+    Vécu le 2026-12-16 : le message accusait « un dialogue MODAL » ; ZBrush était en
+    fait FIGÉ dans l'Adaptive Skin moderne, et Klody a demandé à l'utilisateur de
+    fermer un dialogue qui n'existait pas. Vu de l'extérieur, les deux cas sont
+    INDISCERNABLES (mesuré le même jour) : fil principal à 100 % CPU dans les deux
+    (la boucle modale de ZBrush tourne à vide), et NoiseMaker est dessiné dans la
+    fenêtre principale — aucune fenêtre de plus. Seul l'utilisateur, qui VOIT
+    l'écran, peut trancher : le message lui fait poser la question.
+    """
+    return (
+        f"ZBrush n'a pas répondu en {delai:.0f} s. Deux causes possibles, que Klody ne "
+        "peut pas distinguer : (1) un dialogue MODAL ouvert dans ZBrush, à fermer à la "
+        "main ; (2) ZBrush FIGÉ dans un calcul sans fin (vécu : Adaptive Skin moderne), "
+        "aucun dialogue visible, seul un arrêt forcé le libère (travail non enregistré "
+        "perdu). Demander à l'utilisateur si un dialogue est affiché dans ZBrush ; "
+        "l'arrêt forcé se PROPOSE, Klody ne le fait jamais lui-même. Le code n'est PAS "
+        "annulé : appeler zbrush_status avant de relancer.")
 
 
 def poser_chemin_plugin() -> str:
@@ -414,6 +437,14 @@ def construire():
 zbc.edit_zsphere(construire, True)
 rates = [k for k, v in idx.items() if v < 0]
 avant = {{zbc.get_tool_path(i) for i in range(zbc.get_tool_count())}}
+# Algorithme CLASSIQUE : vécu le 2026-12-16, l'Adaptive Skin moderne de ZBrush
+# 2026.1.2 boucle SANS FIN sur certains squelettes (scorpion de 43 nœuds : 5/5,
+# dès la densité 2, DynaMesh 0 ou 128). Le fil principal tourne à 100 % CPU, le
+# GIL ne se libère plus, le pont se tait : seul un arrêt forcé rend la main. Le
+# classique peaule le même squelette en 0,06 s, et rend un dragon identique au
+# moderne. Réglage n'existant que si l'outil actif est un ZSphere : posé ICI.
+if zbc.exists("Tool:Adaptive Skin:Use Classic Skinning"):
+    zbc.set("Tool:Adaptive Skin:Use Classic Skinning", 1)
 # Résolution DynaMesh 0 : sinon la peau garde les facettes de la basse densité.
 zbc.set("Tool:Adaptive Skin:DynaMesh Resolution", 0)
 zbc.set("Tool:Adaptive Skin:Density", {densite})
