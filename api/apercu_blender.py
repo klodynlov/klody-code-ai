@@ -15,12 +15,17 @@ Deux pièces suffisent donc, sans toucher à l'app :
 
 Seul le chemin WebSocket ajoute cette ligne : en CLI ou par iMessage, une
 adresse `127.0.0.1` dans la réponse ne servirait à rien.
+
+2026-12-16 : même besoin pour ZBrush (`klody_mcp/zbrush_server.py`, aperçus dans
+`$TMPDIR/klody_zbrush`). Une SOURCE = un préfixe d'outil, un dossier, une route ;
+chaque route ne sert que son dossier.
 """
 from __future__ import annotations
 
 import os
 import re
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -33,13 +38,19 @@ NOM_DOSSIER = "klody_blender"
 # Trois images au plus : au-delà, la réponse devient une planche que personne
 # n'a demandée (un seul appel n'en produit qu'une ou deux).
 MAX_IMAGES = 3
+# préfixe d'outil -> (dossier sous le temporaire, route). Blender reste décrit par
+# les constantes ci-dessus, relues par ses tests.
+SOURCES: dict[str, tuple[str, str]] = {
+    PREFIXE_OUTIL: (NOM_DOSSIER, ROUTE),
+    "mcp__zbrush__": ("klody_zbrush", "/api/zbrush/apercu"),
+}
 
 _CHEMIN_PNG = re.compile(r'"((?:/|~)[^"\n]{1,400}\.png)"')
 
 
-def dossier() -> Path:
+def dossier(nom_dossier: str = NOM_DOSSIER) -> Path:
     """Dossier des aperçus, relu à l'appel (les tests redirigent le temporaire)."""
-    return Path(tempfile.gettempdir()) / NOM_DOSSIER
+    return Path(tempfile.gettempdir()) / nom_dossier
 
 
 def base_url() -> str:
@@ -47,7 +58,7 @@ def base_url() -> str:
     return os.getenv("KLODY_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
-def _apercu_servi(nom: str) -> Path | None:
+def _apercu_servi(nom: str, nom_dossier: str = NOM_DOSSIER) -> Path | None:
     """Le fichier du dossier d'aperçus qui porte EXACTEMENT ce nom, ou None.
 
     Anti-traversée, même patron que `/api/files` : le chemin rendu vient de
@@ -55,7 +66,7 @@ def _apercu_servi(nom: str) -> Path | None:
     lien symbolique est écarté — il permettrait de faire servir n'importe quel
     fichier par un nom en `.png`.
     """
-    base = dossier()
+    base = dossier(nom_dossier)
     if not nom.lower().endswith(".png") or not base.is_dir():
         return None
     for fichier in base.iterdir():
@@ -64,10 +75,10 @@ def _apercu_servi(nom: str) -> Path | None:
     return None
 
 
-def _apercus_cites(resultat: str) -> list[Path]:
+def _apercus_cites(resultat: str, nom_dossier: str = NOM_DOSSIER) -> list[Path]:
     """Aperçus EXISTANTS du dossier que ce résultat d'outil nomme, sans doublon."""
     try:
-        base = dossier().resolve()
+        base = dossier(nom_dossier).resolve()
     except OSError:
         return []
     trouves: list[Path] = []
@@ -80,7 +91,7 @@ def _apercus_cites(resultat: str) -> list[Path]:
         # la route ne le servirait pas — un lien mort serait pire que le chemin.
         if chemin.parent != base:
             continue
-        servi = _apercu_servi(chemin.name)
+        servi = _apercu_servi(chemin.name, nom_dossier)
         if servi is not None and servi not in trouves:
             trouves.append(servi)
     return trouves[:MAX_IMAGES]
@@ -93,15 +104,17 @@ def note_pour_le_chat(nom_outil: str, resultat: str) -> str:
     réécrit à chaque rendu sous le même nom, et sans elle l'app réafficherait
     l'ancienne image depuis son cache.
     """
-    if not nom_outil.startswith(PREFIXE_OUTIL):
+    source = next((v for k, v in SOURCES.items() if nom_outil.startswith(k)), None)
+    if source is None:
         return ""
+    nom_dossier, route = source
     lignes = []
-    for fichier in _apercus_cites(resultat):
+    for fichier in _apercus_cites(resultat, nom_dossier):
         try:
             version = fichier.stat().st_mtime_ns
         except OSError:
             continue
-        lignes.append(f"![Aperçu {fichier.stem}]({base_url()}{ROUTE}/{fichier.name}?v={version})")
+        lignes.append(f"![Aperçu {fichier.stem}]({base_url()}{route}/{fichier.name}?v={version})")
     if not lignes:
         return ""
     return (
@@ -111,13 +124,17 @@ def note_pour_le_chat(nom_outil: str, resultat: str) -> str:
     )
 
 
-def installer(app: FastAPI) -> None:
-    """Branche la route d'aperçu sur l'application."""
-
-    @app.get(ROUTE + "/{nom}")
-    async def apercu_blender(nom: str) -> Response:
-        fichier = _apercu_servi(nom)
+def _route(nom_dossier: str) -> Callable[[str], Awaitable[Response]]:
+    async def apercu(nom: str) -> Response:
+        fichier = _apercu_servi(nom, nom_dossier)
         if fichier is None:
             return PlainTextResponse("Aperçu introuvable", status_code=404)
         # `no-store` : le fichier change sous le même nom (cf. note_pour_le_chat).
         return FileResponse(fichier, media_type="image/png", headers={"Cache-Control": "no-store"})
+    return apercu
+
+
+def installer(app: FastAPI) -> None:
+    """Branche une route d'aperçu par source (Blender, ZBrush) sur l'application."""
+    for nom_dossier, route in SOURCES.values():
+        app.add_api_route(route + "/{nom}", _route(nom_dossier), methods=["GET"])

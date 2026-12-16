@@ -70,6 +70,15 @@
       "body_required": false
     }
   },
+  "/api/zbrush/apercu/{nom}": {
+    "GET": {
+      "params": [
+        "nom"
+      ],
+      "has_body": false,
+      "body_required": false
+    }
+  },
   "/api/status": {
     "GET": {
       "params": [],

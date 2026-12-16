@@ -29,6 +29,9 @@ SERVER_ALIASES = {
                 # Vécu le 2026-12-16 : « Cree moi un enfant en 3D », sans le mot Blender,
                 # ne chargeait AUCUN outil Blender ⇒ « Outil inconnu », 8 scripts à tâtons.
                 "en 3d", "personnage 3d", "modele 3d", "modelisation 3d"),
+    # 2026-12-16 : ZBrush 2026 piloté par son pont Python (klody_mcp/zbrush_server.py).
+    "zbrush": ("zbrush", "zsphere", "zspheres", "sculpte", "sculpter", "sculpture",
+               "sculpt", "creature", "creatures", "dynamesh"),
     "unity": ("unity", "unity3d", "unity 6", "gameobject", "prefab", "urp"),
     "ableton": ("ableton", "ableton live", "session live"),
     "reaper": ("reaper", "reascript"),
@@ -47,6 +50,10 @@ SERVER_ALIASES = {
     "sphero": ("sphero", "rvr", "boulon robot"),
     "vlc": ("vlc",),
 }
+
+# Ce qui désigne Blender lui-même, par opposition à « en 3d », « modele 3d »…
+_BLENDER_NOMME = tuple(a for a in SERVER_ALIASES["blender"]
+                       if a not in ("en 3d", "personnage 3d", "modele 3d", "modelisation 3d"))
 
 NATIVE_GROUPS = {
     "code": set(["write_file", "execute_command", "run_in_sandbox", "find_symbol", "find_references", "find_relevant_files", "analyze_dependencies", "code_graph", "create_project", "open_in_pycharm", "preview_code", "preview_file", "list_previews", "stop_preview_server", "git_control", "generate_uml", "scaffold_api", "scaffold_sdk", "scaffold_nosql", "valider_fichier"]),
@@ -148,6 +155,11 @@ def select_servers(query: str, available: set[str]) -> set[str]:
     text = re.sub(r"\bllm[- ]blender\b|\bblenderbot\b", "", text)
     selected = {name for name in available
                 if matches(text, (normalize(name), *SERVER_ALIASES.get(name, ())))}
+    # « Crée une créature en 3D dans ZBrush » touche aussi l'alias générique « en 3d »
+    # de Blender : deux applications 3D offertes, le modèle choisit au hasard. ZBrush
+    # nommé (ou sa matière : sculpture, ZSphere…) l'emporte, sauf Blender NOMMÉ.
+    if {"zbrush", "blender"} <= selected and not matches(text, _BLENDER_NOMME):
+        selected.discard("blender")
     # The established music production workflow requires these three services.
     # An explicit Ableton request must not accidentally select REAPER too.
     production = matches(text, ("compose", "composer", "cree une chanson", "produis", "produire", "cree un morceau", "cree une musique"))
