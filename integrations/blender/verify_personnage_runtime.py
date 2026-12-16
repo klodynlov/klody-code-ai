@@ -150,6 +150,16 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
             checks['dix_sept_ans_est_mineur'] = ado['style'] == 'modulable' and 'mineur' in ado and bool(ado['tenue'])
             adulte = mod.create_human_figure(name='Adulte', age_years=18, location_x=46.0, preview=False)
             checks['dix_huit_ans_est_adulte'] = 'mineur' not in adulte and adulte['hauteur_m'] == 1.8
+            # Chaussette sous le pantalon masquée (elle traversait le jean) ; sous une jupe, elle reste.
+            def tige_masquee(personnage):
+                return [len([s for s in o.data.vertices if s.groups]) > 50 and o.modifiers['Klody_sous_le_pantalon'].invert_vertex_group
+                        for o in mod._descendants(scene.objects[personnage])
+                        if o.type == 'MESH' and 'shoes' in o.name and 'Klody_sous_le_pantalon' in o.modifiers]
+            jean = mod.create_human_figure(name='Jean', gender='femme', outfit='decontracte', location_x=50.0, preview=False)
+            jupe = mod.create_human_figure(name='Jupe', gender='femme', outfit='costume', location_x=52.0, preview=False)
+            checks['chaussette_masquee_sous_le_jean'] = tige_masquee('Jean') == [True]
+            checks['chaussette_visible_sous_la_jupe'] = tige_masquee('Jupe') == [] and len(jupe['pieces']) == len(jean['pieces'])
+            checks['tige_masquee_avec_squelette'] = tige_masquee('Vetu') == [True]
             try:
                 mod.create_human_figure(name='Faux2', outfit='scaphandre', preview=False)
                 checks['outfit_inconnu_refuse'] = False

@@ -513,8 +513,16 @@ def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle,
     if tenue is not None:
         # Après le squelette : chaque pièce s'y rattache et suit la pose.
         humain.set_character_skin(tenue['peau'][1], corps, skin_type='MAKESKIN')
-        for genre_piece, (_nom, fichier) in tenue['pieces']:
+        avant = set(bpy.data.objects)
+        chaussures = []
+        for genre_piece, (nom, fichier) in tenue['pieces']:
             humain.add_mhclo_asset(fichier, corps, asset_type=genre_piece)
+            if genre_piece == 'Clothes' and nom.startswith('shoes'):
+                chaussures += [o for o in set(bpy.data.objects) - avant if o.type == 'MESH']
+            avant = set(bpy.data.objects)
+        vetements = [o for o in _descendants(racine) if o.type == 'MESH' and o is not corps
+                     and o not in chaussures and any(o.name.endswith(f'.{v}') for v in tenue['vetements'])]
+        _rentrer_sous_le_pantalon(chaussures, vetements, height_m)
         racine['klody_tenue'] = json.dumps({
             'peau': tenue['peau'][0], 'cheveux': tenue['cheveux'],
             'vetements': tenue['vetements']}, ensure_ascii=False)
@@ -530,6 +538,35 @@ def _corps_modulable(scene, name, gender, height_m, position, age_years, muscle,
     return racine
 
 
+def _rentrer_sous_le_pantalon(chaussures, vetements, height_m):
+    """Masque la tige des chaussures (chaussette comprise) cachée sous un bas long.
+
+    Vu à l'image le 2026-12-16 : deux taches blanches aux chevilles du jean. Passées en
+    couleurs franches, c'était la chaussette de `shoes04` qui traversait le tissu, pas
+    la peau. Tout ce qui, de la chaussure, monte plus haut que l'ourlet le plus bas des
+    vêtements est sous le tissu : on le masque. Jupe ou short : l'ourlet est au-dessus
+    de la chaussure, rien n'est masqué, la chaussette reste visible.
+    """
+    if not chaussures or not vetements:
+        return 0
+    bpy.context.view_layer.update()
+    ourlet = min((v.matrix_world @ s.co).z for v in vetements for s in v.data.vertices)
+    seuil = ourlet + _MARGE_OURLET * height_m / _HAUTEUR_REF
+    masques = 0
+    for chaussure in chaussures:
+        caches = [s.index for s in chaussure.data.vertices if (chaussure.matrix_world @ s.co).z > seuil]
+        if not caches:
+            continue
+        groupe = chaussure.vertex_groups.new(name='Klody_sous_le_pantalon')
+        groupe.add(caches, 1.0, 'REPLACE')
+        masque = chaussure.modifiers.new('Klody_sous_le_pantalon', 'MASK')
+        masque.vertex_group, masque.invert_vertex_group = groupe.name, True
+        masques += len(caches)
+    return masques
+
+
+# Au-dessus de l'ourlet : la chaussure doit rester visible jusqu'au bord du tissu, pas plus.
+_MARGE_OURLET = 0.015
 _Z_ANATOMY_DEFAUT = '~/Library/Application Support/Blender/Asset Libraries/Z-Anatomy/assets/Z-Anatomy.blend'
 _BANQUES = ('objects', 'meshes', 'curves', 'fonts', 'materials', 'collections', 'images',
             'textures', 'node_groups')

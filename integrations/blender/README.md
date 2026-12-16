@@ -254,5 +254,13 @@ désormais `anatomie`, qui dit comment obtenir l'anatomie complète (`full_anato
 homme adulte, style `sculpte`) — et qu'elle n'existe pas sur le corps modulable.
 
 Vérifié à l'image (garçons de 4, 8 et 10 ans, fille de 8 ans, adolescent de 16 ans) et
-par `verify_personnage_runtime.py` (65 contrôles). Défaut connu : la peau traverse le bas
-du jean de `female_casualsuit01` aux chevilles.
+par `verify_personnage_runtime.py` (65 contrôles).
+
+## Chevilles : la chaussette ne traverse plus le pantalon — 16 décembre 2026
+
+Deux taches blanches aux chevilles du jean, prises d'abord pour de la peau. Corps passé
+en rouge et chaussures en vert : c'était la **chaussette de la chaussure** (`shoes04`,
+`shoes02`, `shoes01`) qui traversait le tissu. `_rentrer_sous_le_pantalon` masque tout ce
+qui, de la chaussure, monte plus haut que l'ourlet le plus bas des vêtements (+ 15 mm à
+1,80 m). Jupe ou short : l'ourlet est au-dessus de la chaussure, rien n'est masqué, la
+chaussette reste visible. Vérifié à l'image sur huit tenues, avec et sans squelette.
