@@ -150,3 +150,68 @@ class TestBranchementServeur:
         assert "personnage_tools.TOOL_NAMES" in source
         # Après l'enveloppe d'ouverture automatique : sinon Blender fermé = échec.
         assert source.index("lancement.installer(connection)") < source.index("import personnage_tools")
+
+
+def _bloc_pur(*noms):
+    """Constantes et fonctions du runtime qui ne touchent pas à bpy, exécutées à part."""
+    arbre = ast.parse(RUNTIME)
+    gardes = [n for n in arbre.body
+              if (isinstance(n, ast.Assign) and n.targets[0].id in noms)
+              or (isinstance(n, ast.FunctionDef) and n.name in noms)]
+    espace: dict = {}
+    exec(compile(ast.Module(gardes, []), "runtime_pur", "exec"), espace)
+    return espace
+
+
+class TestMineur:
+    """Vécu le 2026-12-16 : « un enfant en 3D » rendait un corps nu d'1,80 m.
+    Un mineur est toujours habillé et sans anatomie détaillée : règle du CODE."""
+
+    PUR = _bloc_pur("_HAUTEUR_REF", "_GENRES", "_MAJORITE", "_MUSCLE_MAX_MINEUR", "_TAILLES",
+                    "_TENUE_MINEUR", "_taille_de_l_age")
+
+    def test_la_majorite_est_dix_huit_ans(self):
+        assert self.PUR["_MAJORITE"] == 18.0
+
+    @pytest.mark.parametrize(("genre", "corps", "age"), [
+        ("enfant", "homme", 8.0), ("garçon", "homme", 8.0), ("garcon", "homme", 8.0),
+        ("fille", "femme", 8.0), ("homme", "homme", 25.0), ("femme", "femme", 25.0)])
+    def test_genres_acceptes(self, genre, corps, age):
+        assert self.PUR["_GENRES"][genre] == (corps, age)
+
+    @pytest.mark.parametrize(("age", "genre", "taille"), [
+        (1, "homme", 0.75), (8, "homme", 1.28), (8, "femme", 1.27), (9, "homme", 1.33),
+        (12, "femme", 1.51), (17.9, "homme", 1.796), (18, "homme", 1.80), (25, "femme", 1.80),
+        (90, "homme", 1.80)])
+    def test_taille_de_l_age(self, age, genre, taille):
+        assert self.PUR["_taille_de_l_age"](age, genre) == pytest.approx(taille, abs=0.002)
+
+    def test_un_enfant_n_a_jamais_la_taille_d_un_adulte(self):
+        tailles = [self.PUR["_taille_de_l_age"](a, g) for a in range(1, 18) for g in ("homme", "femme")]
+        assert max(tailles) < 1.80 and min(tailles) >= 0.74
+
+    def test_tenues_de_mineur_couvrantes_seulement(self):
+        """« sport » (haut court) et « travail » (short) laissaient ventre ou cuisses nus."""
+        assert self.PUR["_TENUE_MINEUR"] == {"decontracte": "decontracte", "costume": "costume"}
+
+    def test_la_garde_est_dans_le_code_du_runtime(self):
+        garde = RUNTIME[RUNTIME.index("    if mineur:"):RUNTIME.index("    # Sans nom : celui du genre demandé")]
+        assert "full_anatomy, dressed, clothes = False, True, []" in garde
+        assert "style = 'modulable'" in garde
+        # Jamais de repli vers un mannequin d'adulte ni vers un corps nu.
+        assert "pas de mannequin géométrique à proportions d\\'enfant" in RUNTIME
+        assert "raise ValueError('Personnage non créé : '" in RUNTIME
+
+    def test_la_description_dit_enfant_et_anatomie_adulte(self):
+        serveur, _ = _serveur()
+        description = {o.name: o.description for o in asyncio.run(serveur.list_tools())}["create_human_figure"]
+        for mot in ("enfant", "garçon", "fille", "toujours habillé", "full_anatomy=true", "ADULTE",
+                    "Refusé pour un mineur"):
+            assert mot in description, mot
+
+    def test_taille_et_age_non_precises_partent_a_zero(self):
+        """0 = « non précisé » : c'est le runtime qui déduit l'âge du genre, la taille de l'âge."""
+        serveur, envois = _serveur()
+        asyncio.run(serveur.call_tool("create_human_figure", {"gender": "enfant"}))
+        recus = _arguments_envoyes(envois[0][0])["create_human_figure"]
+        assert recus["height_m"] == 0.0 and recus["age_years"] == 0.0 and recus["gender"] == "enfant"

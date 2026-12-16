@@ -24,6 +24,10 @@ SERVERS = {"blender", "ableton", "reaper", "gmail", "web", "gadget", "klodymusic
     ("Z Anatomy est-il installé ?", {"blender"}),
     ("Crée un humain avec Human Generator", {"blender"}),
     ("mcp__blender__get_objects_summary", {"blender"}),
+    # Vécu le 2026-12-16 : sans le mot « Blender », aucun outil n'était chargé.
+    ("Cree moi un enfant en 3D", {"blender"}),
+    ("Fais-moi un personnage 3D", {"blender"}),
+    ("Affiche un cube 3D dans three.js", set()),
     ("Lis le tempo Ableton Live", {"ableton"}),
     ("Compare ma scène Blender au projet Unity", {"blender"}),
     ("Exporte le MIDI de REAPER vers Ableton", {"reaper", "ableton"}),

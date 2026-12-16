@@ -143,26 +143,53 @@ def _descendants(obj):
         yield from _descendants(enfant)
 
 
-def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
-                        age_years=25.0, muscle=0.7, weight=0.5, rig=False,
+def create_human_figure(name='', gender='homme', height_m=0.0, style='sculpte',
+                        age_years=0.0, muscle=0.7, weight=0.5, rig=False,
                         dressed=False, outfit='', skin='', hair='', clothes=None,
                         full_anatomy=False, location_x=0.0, location_y=0.0, replace=False,
                         preview=True, output_path='', library_blend=''):
     """Build a human figure (sculpted body or articulated mannequin), frame it, render it, judge the image."""
-    gender = gender.strip().casefold()
+    demande_genre = gender.strip().casefold()
     style = style.strip().casefold()
-    if gender not in _GABARITS:
-        raise ValueError(f"gender doit valoir 'homme' ou 'femme', reçu {gender!r}")
+    if demande_genre not in _GENRES:
+        raise ValueError(f"gender doit valoir 'homme', 'femme', 'enfant', 'garçon' ou 'fille', "
+                         f"reçu {gender!r}")
+    gender, age_du_genre = _GENRES[demande_genre]
+    # 0 = « non précisé » : l'âge suit le genre demandé, la taille suit l'âge.
+    # Vécu le 2026-12-16 : « un enfant en 3D » ⇒ age_years=8 et la taille par
+    # défaut de l'adulte, soit un enfant de 1,80 m.
+    if not age_years:
+        age_years = age_du_genre
     if style not in _ORDRE_DES_STYLES:
         raise ValueError(f"style doit valoir 'sculpte', 'modulable' ou 'articule', reçu {style!r}")
     if not 1.0 <= age_years <= 90.0:
         raise ValueError('age_years doit être entre 1 et 90')
     if not (0.0 <= muscle <= 1.0 and 0.0 <= weight <= 1.0):
         raise ValueError('muscle et weight vont de 0.0 à 1.0')
-    if not 0.3 <= height_m <= 3.0:
-        raise ValueError('height_m doit être entre 0.3 et 3.0 mètres')
-    # Sans nom : celui du genre. Vécu : une femme créée sous le nom « Homme ».
-    name = name.strip() or gender.capitalize()
+    if height_m and not 0.3 <= height_m <= 3.0:
+        raise ValueError('height_m doit être entre 0.3 et 3.0 mètres (0 = taille de l\'âge)')
+    if not height_m:
+        height_m = _taille_de_l_age(age_years, gender)
+    mineur = age_years < _MAJORITE
+    notes_mineur = []
+    if mineur:
+        # Un mineur est TOUJOURS habillé et n'a jamais d'anatomie détaillée : règle
+        # du code, pas de la consigne. Le corps sculpté est un corps d'homme adulte.
+        if full_anatomy:
+            notes_mineur.append('full_anatomy refusé')
+        if clothes:
+            notes_mineur.append('clothes ignoré : tenue complète imposée')
+        if style == 'sculpte':
+            style = 'modulable'
+        full_anatomy, dressed, clothes = False, True, []
+        tenue_mineur = _TENUE_MINEUR.get(outfit.strip().casefold(), 'decontracte')
+        if outfit.strip() and tenue_mineur != outfit.strip().casefold():
+            notes_mineur.append(f'outfit {outfit.strip()!r} remplacé par {tenue_mineur!r}, tenue couvrante')
+        outfit = tenue_mineur
+        if muscle > _MUSCLE_MAX_MINEUR:
+            muscle = _MUSCLE_MAX_MINEUR
+    # Sans nom : celui du genre demandé. Vécu : une femme créée sous le nom « Homme ».
+    name = name.strip() or demande_genre.capitalize()
     scene = bpy.context.scene
     existant = bpy.data.objects.get(name)
     deja_present = False
@@ -221,12 +248,28 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
                     existant = _corps_modulable(scene, name, gender, height_m, position,
                                                 age_years, muscle, weight, rig, tenue)
                 else:
+                    if mineur:
+                        raise LookupError('pas de mannequin géométrique à proportions d\'enfant')
                     existant = _construire(scene, name, gender, height_m, position)
                 existant['klody_style'] = essai
                 break
             except LookupError as ex:
                 renoncements.append(f'style {essai} indisponible ({ex})')
+        if existant is None:
+            # Un mineur ne se rabat ni sur un corps nu ni sur un gabarit d'adulte.
+            raise ValueError('Personnage non créé : ' + ' ; '.join(renoncements))
         existant['klody_demande'] = demande
+        if mineur:
+            existant['klody_mineur'] = ('Personnage mineur : toujours habillé, sans anatomie détaillée'
+                                        + (f" ({' ; '.join(notes_mineur)})" if notes_mineur else '') + '.')
+        elif existant['klody_style'] == 'sculpte':
+            existant['klody_anatomie'] = (
+                'complète (plaque urogénitale comprise)' if full_anatomy else
+                'neutre, sans organes génitaux : mannequin. Anatomie complète sur demande '
+                'de l\'utilisateur : full_anatomy=true (homme adulte, style sculpte).')
+        elif full_anatomy:
+            existant['klody_anatomie'] = ('full_anatomy sans effet : le corps modulable est neutre. '
+                                          'L\'anatomie complète n\'existe qu\'en style sculpte, homme adulte.')
         if renoncements:
             existant['klody_repli'] = ' ; '.join(renoncements) + f" : style {existant['klody_style']} construit."
     pieces = sorted(o.name for o in _descendants(existant) if o.type == 'MESH')
@@ -255,6 +298,9 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
     else:
         resultat['articulations'] = ('Chaque pièce pivote autour de son origine '
                                      '(épaule, coude, hanche, genou…).')
+    for cle in ('mineur', 'anatomie'):
+        if existant.get(f'klody_{cle}'):
+            resultat[cle] = existant[f'klody_{cle}']
     if decale:
         resultat['decale'] = 'Emplacement déjà occupé par un autre personnage : posé à côté.'
     if existant.get('klody_repli'):
@@ -274,6 +320,31 @@ def create_human_figure(name='', gender='homme', height_m=1.80, style='sculpte',
                 "Donner ce chemin à l'utilisateur. C'est terminé : l'aperçu est fait et vérifié, "
                 "ne pas refaire de rendu ni déplacer la caméra sans demande.")
     return resultat
+
+
+# Genre demandé → (corps, âge par défaut). « enfant » sans précision : un garçon de 8 ans.
+_GENRES = {'homme': ('homme', 25.0), 'femme': ('femme', 25.0), 'enfant': ('homme', 8.0),
+           'garçon': ('homme', 8.0), 'garcon': ('homme', 8.0), 'fille': ('femme', 8.0)}
+_MAJORITE = 18.0
+_MUSCLE_MAX_MINEUR = 0.4
+# Tenues d'un mineur : les seules vues à l'image couvrant tout le corps. « sport »
+# (haut court) et « travail » (short) de la fille laissaient ventre ou cuisses nus.
+_TENUE_MINEUR = {'decontracte': 'decontracte', 'costume': 'costume'}
+# Taille moyenne par âge, mètres (courbes de croissance OMS arrondies) : (âge, garçon, fille).
+_TAILLES = ((1, 0.75, 0.74), (2, 0.87, 0.86), (4, 1.03, 1.02), (6, 1.16, 1.15), (8, 1.28, 1.27),
+            (10, 1.38, 1.38), (12, 1.49, 1.51), (14, 1.63, 1.60), (16, 1.73, 1.63), (18, 1.80, 1.80))
+
+
+def _taille_de_l_age(annees, gender):
+    """Taille d'un âge, interpolée ; l'adulte garde 1,80 m, la valeur de toujours de l'outil."""
+    colonne = 1 if gender == 'homme' else 2
+    if annees >= _TAILLES[-1][0]:
+        return _HAUTEUR_REF
+    for bas, haut in zip(_TAILLES, _TAILLES[1:]):
+        if annees <= haut[0]:
+            part = (annees - bas[0]) / (haut[0] - bas[0])
+            return round(bas[colonne] + part * (haut[colonne] - bas[colonne]), 3)
+    return _HAUTEUR_REF
 
 
 _ORDRE_DES_STYLES = {

@@ -229,3 +229,30 @@ en tenue de sport » ⇒ 37,9 s, un appel, l'image markdown en tête de la répo
 image servie identique au fichier. ⚠️ Non vérifié dans la fenêtre de l'app
 elle-même avant déploiement : son chat rend le markdown par `react-markdown`,
 dont le rendu d'image par défaut n'a pas été regardé à l'écran.
+
+## Enfant : à sa taille, toujours habillé — 16 décembre 2026
+
+Vécu le 2026-12-16 dans l'app : « Cree moi un enfant en 3D », juste après un homme.
+
+| défaut | cause | remède |
+|---|---|---|
+| « Outil inconnu », puis 8 scripts à tâtons, ~20 min | la demande ne disait pas « Blender » : aucun outil Blender chargé pour ce tour | alias `en 3d`, `personnage 3d`, `modele 3d`, `modelisation 3d` (`tools/context_selection.py`) |
+| `gender='enfant'` refusé | seuls `homme` et `femme` existaient | `enfant`, `garçon`, `fille` : corps + âge par défaut de 8 ans |
+| enfant de 1,80 m | `height_m` valait 1,80 par défaut, quel que soit l'âge | `height_m=0` = taille de l'âge (table `_TAILLES`, 1 à 18 ans) |
+| corps nu, teinte argile, musclé comme un adulte | rien n'habillait d'office, `muscle=0.7` | voir la règle ci-dessous |
+
+**Règle du code, pas de la consigne** : sous 18 ans (`_MAJORITE`), le personnage est
+toujours en style `modulable`, habillé d'une tenue complète et couvrante
+(`_TENUE_MINEUR` : `decontracte` ou `costume` ; `sport` — haut court — et `travail` —
+short — sont remplacés), `clothes` est ignoré, `full_anatomy` refusé, `muscle` plafonné à
+0,4. Aucun repli vers le corps sculpté (adulte) ni vers le mannequin géométrique : si les
+packs manquent, l'outil refuse au lieu de rendre un corps nu. Le résultat le dit dans
+`mineur`, avec ce qui a été écarté.
+
+**Adulte** : le corps sculpté reste un mannequin neutre par défaut. Le résultat porte
+désormais `anatomie`, qui dit comment obtenir l'anatomie complète (`full_anatomy=true`,
+homme adulte, style `sculpte`) — et qu'elle n'existe pas sur le corps modulable.
+
+Vérifié à l'image (garçons de 4, 8 et 10 ans, fille de 8 ans, adolescent de 16 ans) et
+par `verify_personnage_runtime.py` (65 contrôles). Défaut connu : la peau traverse le bas
+du jean de `female_casualsuit01` aux chevilles.
