@@ -388,7 +388,7 @@ class TestListesEnChaine:
             return {"ok": True, "result": {"peau": "Skin_ZSphere_9", "points": 1}}
 
         monkeypatch.setattr(zs, "appeler", faux_appel)
-        monkeypatch.setattr(zs, "rendre_apercu", lambda nom, vue, cadrer=True: {"status": "ok", "vue": vue})
+        monkeypatch.setattr(zs, "rendre_apercu", lambda nom, vue, cadrer=True, fond_blanc=False: {"status": "ok", "vue": vue})
         outil = getattr(zs.create_creature, "fn", zs.create_creature)
         rep = asyncio.run(outil(json.dumps(_squelette()), couleur="[139, 0, 0]", vue="[-25, 30, 0]"))
         assert rep["status"] == "ok" and rep["apercu"]["vue"] == [-25.0, 30.0, 0.0]
@@ -633,3 +633,350 @@ class TestRevolution:
         assert rep["status"] == "erreur" and "milieu" in rep["error"]
         rep = asyncio.run(outil([1, 1], epaisseur=5))
         assert rep["status"] == "erreur" and "epaisseur" in rep["error"]
+
+
+# --------------------------------------------------------------------------- #
+# Couleur par partie, fond blanc, avertissements (vécu le 2026-12-16 : araignée)
+# --------------------------------------------------------------------------- #
+
+# Squelette réellement envoyé par Klody pour « une araignée géante » : pattes de
+# 1,2 unité aux racines serrées, rendu en 3-4 moignons soudés.
+_ARAIGNEE_KLODY = [
+    ('cephalothorax', None, 0, 0, 0, 0.5),
+    ('abdomen1', 'cephalothorax', -0.7, 0, 0, 0.6),
+    ('abdomen2', 'abdomen1', -1.3, 0, 0, 0.7),
+    ('abdomen3', 'abdomen2', -1.9, 0, 0, 0.65),
+    ('abdomen4', 'abdomen3', -2.4, 0, 0, 0.5),
+    ('patte_gauche1_e', 'cephalothorax', 0.2, -0.15, 0.5, 0.2),
+    ('patte_gauche1_c', 'patte_gauche1_e', 0.3, -0.25, 0.8, 0.15),
+    ('patte_gauche1_p', 'patte_gauche1_c', 0.2, -0.35, 1.1, 0.12),
+    ('patte_gauche2_e', 'cephalothorax', 0, -0.15, 0.6, 0.2),
+    ('patte_gauche2_c', 'patte_gauche2_e', 0.1, -0.3, 0.9, 0.15),
+    ('patte_gauche2_p', 'patte_gauche2_c', 0, -0.45, 1.2, 0.12),
+    ('patte_gauche3_e', 'cephalothorax', -0.2, -0.15, 0.5, 0.2),
+    ('patte_gauche3_c', 'patte_gauche3_e', -0.3, -0.3, 0.8, 0.15),
+    ('patte_gauche3_p', 'patte_gauche3_c', -0.4, -0.45, 1.1, 0.12),
+    ('patte_gauche4_e', 'abdomen1', -0.8, -0.15, 0.4, 0.2),
+    ('patte_gauche4_c', 'patte_gauche4_e', -0.9, -0.3, 0.7, 0.15),
+    ('patte_gauche4_p', 'patte_gauche4_c', -1.0, -0.45, 1.0, 0.12),
+    ('patte_droite1_e', 'cephalothorax', 0.2, -0.15, -0.5, 0.2),
+    ('patte_droite1_c', 'patte_droite1_e', 0.3, -0.25, -0.8, 0.15),
+    ('patte_droite1_p', 'patte_droite1_c', 0.2, -0.35, -1.1, 0.12),
+    ('patte_droite2_e', 'cephalothorax', 0, -0.15, -0.6, 0.2),
+    ('patte_droite2_c', 'patte_droite2_e', 0.1, -0.3, -0.9, 0.15),
+    ('patte_droite2_p', 'patte_droite2_c', 0, -0.45, -1.2, 0.12),
+    ('patte_droite3_e', 'cephalothorax', -0.2, -0.15, -0.5, 0.2),
+    ('patte_droite3_c', 'patte_droite3_e', -0.3, -0.3, -0.8, 0.15),
+    ('patte_droite3_p', 'patte_droite3_c', -0.4, -0.45, -1.1, 0.12),
+    ('patte_droite4_e', 'abdomen1', -0.8, -0.15, -0.4, 0.2),
+    ('patte_droite4_c', 'patte_droite4_e', -0.9, -0.3, -0.7, 0.15),
+    ('patte_droite4_p', 'patte_droite4_c', -1.0, -0.45, -1.0, 0.12),
+    ('crochet_gauche', 'cephalothorax', 0.5, 0.1, 0.25, 0.18),
+    ('crochet_droit', 'cephalothorax', 0.5, 0.1, -0.25, 0.18)
+]
+
+
+def _noeuds(tuples):
+    return [{"name": n, "parent": p, "x": x, "y": y, "z": z, "radius": r} for n, p, x, y, z, r in tuples]
+
+
+def _araignee_reference():
+    """Araignée aux proportions réelles (58 ZSpheres), rendue proprement le 2026-12-16."""
+    n = []
+
+    def add(name, parent, x, y, z, r):
+        n.append({"name": name, "parent": parent, "x": x, "y": y, "z": z, "radius": r})
+
+    add("ceph", None, 0, 0, 0, 0.42)
+    add("pedicelle", "ceph", -0.45, 0.02, 0, 0.18)
+    add("abd1", "pedicelle", -0.85, 0.12, 0, 0.55)
+    add("abd2", "abd1", -1.3, 0.2, 0, 0.72)
+    add("abd3", "abd2", -1.75, 0.18, 0, 0.62)
+    add("abd4", "abd3", -2.1, 0.12, 0, 0.35)
+    for cote, s in (("g", 1), ("d", -1)):
+        for i, ang in enumerate((35, 70, 105, 145)):
+            a = math.radians(ang)
+            par = "ceph"
+            for k, (d, y, r) in enumerate([(0.48, 0.0, 0.09), (1.0, 0.55, 0.08), (1.55, 0.95, 0.075),
+                                           (2.15, 0.55, 0.065), (2.75, -0.15, 0.055), (3.25, -0.6, 0.04)]):
+                nom = f"p{cote}{i + 1}_{k}"
+                add(nom, par, math.cos(a) * d, y, s * math.sin(a) * d, r)
+                par = nom
+    for cote, s in (("g", 1), ("d", -1)):
+        add(f"chel{cote}", "ceph", 0.42, -0.1, s * 0.13, 0.11)
+        add(f"croc{cote}", f"chel{cote}", 0.58, -0.32, s * 0.1, 0.05)
+    return n
+
+
+class TestCouleurParNoeud:
+    def test_couleur_gardee_et_validee(self):
+        sq = _squelette()
+        sq[1]["couleur"] = "[90, 45, 30]"
+        propres = zs.valider_squelette(sq)
+        assert propres[1]["couleur"] == [90, 45, 30] and "couleur" not in propres[0]
+
+    def test_couleur_invalide_nomme_la_zsphere(self):
+        sq = _squelette()
+        sq[2]["couleur"] = [300, 0, 0]
+        with pytest.raises(ValueError, match=r"'tete'.*0-255"):
+            zs.valider_squelette(sq)
+
+    def test_couleur_heritee_par_les_descendants(self):
+        sq = _squelette()
+        sq[1]["couleur"] = [1, 2, 3]
+        propres = zs.valider_squelette(sq)
+        # racine : défaut global ; dos : la sienne ; tête : héritée de dos.
+        assert zs.couleurs_par_noeud(propres, [9, 9, 9]) == [[9, 9, 9], [1, 2, 3], [1, 2, 3]]
+        assert zs.couleurs_par_noeud(propres, None)[0] == zs.COULEUR_PAR_DEFAUT
+
+    def test_le_code_zbrush_ne_recoit_pas_les_couleurs(self):
+        sq = _squelette()
+        sq[1]["couleur"] = [1, 2, 3]
+        code = zs._code_creature(zs.valider_squelette(sq), 4, None, "SkinShade4")
+        assert "'couleur'" not in code
+        compile(code, "<creature>", "exec")
+
+
+class TestTaches:
+    def test_taches_valides(self):
+        t = zs.valider_taches('[{"centre": [0, 1, 0], "rayon": 0.2, "couleur": [200, 0, 0]}]')
+        assert t == [{"centre": [0.0, 1.0, 0.0], "rayon": 0.2, "couleur": [200, 0, 0]}]
+        assert zs.valider_taches(None) == []
+
+    @pytest.mark.parametrize("taches, cause", [
+        ([{"centre": [0, 0, 0], "rayon": 0.2}], "couleur"),
+        ([{"centre": [0, 0], "rayon": 0.2, "couleur": [1, 2, 3]}], "centre"),
+        ([{"centre": [0, 0, 0], "rayon": 0, "couleur": [1, 2, 3]}], "rayon"),
+        ([{"centre": "x", "rayon": 1, "couleur": [1, 2, 3]}], "centre"),
+        (["rouge"], "objet"),
+        ([{"centre": [0, 0, 0], "rayon": 1, "couleur": [1, 2, 3]}] * 31, "au plus 30"),
+    ])
+    def test_taches_refusees(self, taches, cause):
+        with pytest.raises(ValueError, match=cause):
+            zs.valider_taches(taches)
+
+
+def _obj_sur(noeuds, tmp_path, echelle=1.0):
+    """OBJ façon ZBrush : sommets à la surface de chaque ZSphere, #MRGB d'origine."""
+    lignes = ["# File exported by ZBrush version 2026", "g Group1"]
+    n_v = 0
+    for nd in noeuds:
+        for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            r = nd["radius"]
+            lignes.append(f"v {(nd['x'] + dx * r) * echelle} {(nd['y'] + dy * r) * echelle} "
+                          f"{(nd['z'] + dz * r) * echelle}")
+            n_v += 1
+    lignes.append("#MRGB " + "ff464646" * n_v)
+    lignes += ["f 1 2 3", "f 4 5 6"]
+    src = tmp_path / "peau.obj"
+    src.write_text("\n".join(lignes) + "\n")
+    return src, n_v
+
+
+def _couleurs_mrgb(chemin):
+    hexa = "".join(ligne[6:] for ligne in chemin.read_text().splitlines() if ligne.startswith("#MRGB "))
+    return [tuple(int(hexa[i + k:i + k + 2], 16) for k in (2, 4, 6)) for i in range(0, len(hexa), 8)]
+
+
+class TestPeindreObj:
+    def test_chaque_sommet_prend_la_couleur_de_sa_zsphere(self, tmp_path):
+        noeuds = zs.valider_squelette([
+            {"name": "a", "parent": None, "x": 0, "y": 0, "z": 0, "radius": 0.5},
+            {"name": "b", "parent": "a", "x": 3, "y": 0, "z": 0, "radius": 0.5},
+            {"name": "c", "parent": "b", "x": 6, "y": 0, "z": 0, "radius": 0.5}])
+        src, n_v = _obj_sur(noeuds, tmp_path)
+        cible = tmp_path / "peint.obj"
+        stats = zs.peindre_obj(src, cible, noeuds, [[10, 0, 0], [0, 20, 0], [0, 0, 30]], [])
+        couleurs = _couleurs_mrgb(cible)
+        assert stats["sommets"] == n_v == len(couleurs)
+        assert couleurs == [(10, 0, 0)] * 6 + [(0, 20, 0)] * 6 + [(0, 0, 30)] * 6
+        texte = cible.read_text().splitlines()
+        # Ancien #MRGB remplacé, nouveau placé juste après le dernier sommet.
+        assert "ff464646" not in cible.read_text()
+        dernier_v = max(i for i, ligne in enumerate(texte) if ligne.startswith("v "))
+        assert texte[dernier_v + 1].startswith("#MRGB ") and texte[-1] == "f 4 5 6"
+
+    def test_les_taches_peignent_par_dessus(self, tmp_path):
+        noeuds = zs.valider_squelette(_squelette())
+        src, _ = _obj_sur(noeuds, tmp_path)
+        tete = noeuds[2]
+        tache = {"centre": [tete["x"], tete["y"] + tete["radius"], tete["z"]], "rayon": 0.05,
+                 "couleur": [255, 0, 0]}
+        stats = zs.peindre_obj(src, tmp_path / "p.obj", noeuds, [[1, 1, 1]] * 3, [tache])
+        couleurs = _couleurs_mrgb(tmp_path / "p.obj")
+        assert stats["taches_sommets"] == 1 and couleurs.count((255, 0, 0)) == 1
+        assert couleurs[12 + 2] == (255, 0, 0)  # le sommet « haut » de la tête
+
+    def test_tache_ramenee_sur_la_peau(self, tmp_path):
+        # Centre visé 0,4 AU-DESSUS de la tête : la tache est quand même posée sur elle.
+        noeuds = zs.valider_squelette(_squelette())
+        src, _ = _obj_sur(noeuds, tmp_path)
+        tete = noeuds[2]
+        tache = {"centre": [tete["x"], tete["y"] + tete["radius"] + 0.4, tete["z"]], "rayon": 0.05,
+                 "couleur": [255, 0, 0]}
+        stats = zs.peindre_obj(src, tmp_path / "p.obj", noeuds, [[1, 1, 1]] * 3, [tache])
+        assert stats["taches_sommets"] == 1 and _couleurs_mrgb(tmp_path / "p.obj")[12 + 2] == (255, 0, 0)
+
+    def test_repere_different_refuse_au_lieu_de_peindre_au_hasard(self, tmp_path):
+        noeuds = zs.valider_squelette(_squelette())
+        src, _ = _obj_sur(noeuds, tmp_path, echelle=10.0)
+        with pytest.raises(ValueError, match="repère"):
+            zs.peindre_obj(src, tmp_path / "p.obj", noeuds, [[1, 1, 1]] * 3, [])
+        assert not (tmp_path / "p.obj").exists()
+
+
+class TestAvertissements:
+    def test_araignee_de_klody_denoncee(self):
+        av = zs.avertissements_squelette(zs.valider_squelette(_noeuds(_ARAIGNEE_KLODY)), maximum=50)
+        assert len(av) == 4
+        assert all("soude" in a and "patte_" in a for a in av)
+
+    @pytest.mark.parametrize("squelette", [_araignee_reference, _squelette])
+    def test_squelettes_sains_silencieux(self, squelette):
+        assert zs.avertissements_squelette(zs.valider_squelette(squelette())) == []
+
+    def test_racines_de_membres_qui_se_touchent_toleres(self):
+        # Deux enfants DIRECTS du même parent se touchant au départ du corps : normal.
+        sq = [{"name": "c", "parent": None, "x": 0, "y": 0, "z": 0, "radius": 0.5},
+              {"name": "a", "parent": "c", "x": 0.5, "y": 0, "z": 0.1, "radius": 0.2},
+              {"name": "b", "parent": "c", "x": 0.5, "y": 0, "z": -0.1, "radius": 0.2}]
+        assert zs.avertissements_squelette(zs.valider_squelette(sq)) == []
+        sq += [{"name": "a2", "parent": "a", "x": 1.0, "y": 0, "z": 0.05, "radius": 0.15},
+               {"name": "b2", "parent": "b", "x": 1.0, "y": 0, "z": -0.05, "radius": 0.15}]
+        assert zs.avertissements_squelette(zs.valider_squelette(sq)) == [
+            "a2 et b2 se chevauchent (écart 0.10 < rayons 0.30) : la peau les soude"]
+
+    def test_plafond(self):
+        av = zs.avertissements_squelette(zs.valider_squelette(_noeuds(_ARAIGNEE_KLODY)), maximum=2)
+        assert len(av) == 2
+
+
+class _ZbcApercu:
+    def __init__(self):
+        self.appels = []
+        self.valeurs = {"Document:Width": 800, "Document:Height": 600, "Document:Back": 40.2,
+                        "Document:Range": 0.5, "Color:R": 70, "Color:G": 70, "Color:B": 75,
+                        "Transform:Edit": 1}
+
+    def get(self, k):
+        return self.valeurs.get(k, 0)
+
+    def set(self, k, v):
+        self.appels.append(("set", k, v))
+
+    def press(self, k):
+        self.appels.append(("press", k))
+
+    def set_color(self, *rgb):
+        self.appels.append(("color", *rgb))
+
+    def set_next_filename(self, f):
+        self.appels.append(("fichier", f))
+
+    def get_transform(self):
+        return [0] * 9
+
+    def set_transform(self, *a):
+        pass
+
+    def query_mesh3d(self, *_):
+        return [0, 0, 0, 1, 1, 1]
+
+    def get_active_tool_path(self):
+        return "Skin_ZSphere"
+
+
+class TestFondBlanc:
+    def _rejouer(self, tmp_path, fond_blanc):
+        zbc = _ZbcApercu()
+        env = {"zbc": zbc}
+        exec(compile(zs._code_apercu(tmp_path / "a.png", [0, 0, 0], True, fond_blanc),  # nosec B102
+                     "<apercu>", "exec"), env)
+        return zbc.appels
+
+    def test_blanc_avant_export_puis_gris_restaure(self, tmp_path):
+        a = self._rejouer(tmp_path, True)
+        exports = [i for i, x in enumerate(a) if x == ("press", "Document:Export")]
+        blanc = a.index(("color", 255, 255, 255))
+        assert a[blanc + 1] == ("press", "Document:Back") and blanc < exports[0]
+        assert ("set", "Document:Range", 0) in a[:blanc]
+        # Après les deux exports : dégradé, fond gris (canal relu) et couleur principale remis.
+        assert a[exports[-1] + 1:] == [("set", "Document:Range", 0.5), ("color", 40, 40, 40),
+                                       ("press", "Document:Back"), ("color", 70, 70, 75)]
+
+    def test_par_defaut_fond_intouche(self, tmp_path):
+        a = self._rejouer(tmp_path, False)
+        assert ("press", "Document:Back") not in a and not any(x[0] == "color" for x in a)
+
+    def test_fond_inconnu_refuse(self):
+        import asyncio
+        outil = getattr(zs.create_creature, "fn", zs.create_creature)
+        rep = asyncio.run(outil(_squelette(), fond="noir"))
+        assert rep["status"] == "erreur" and "fond" in rep["error"]
+        apercu = getattr(zs.render_preview, "fn", zs.render_preview)
+        assert asyncio.run(apercu(fond="rose"))["status"] == "erreur"
+
+
+class TestCreaturePeinte:
+    def _monter(self, monkeypatch, tmp_path, export_ok=True, import_ok=True):
+        import re as _re
+        codes = []
+
+        def faux_appel(code):
+            codes.append(code)
+            if "Make Adaptive Skin" in code:
+                return {"ok": True, "result": {"peau": "Skin_ZSphere", "points": 9}}
+            if "Tool:Export" in code:
+                if not export_ok:
+                    return {"ok": False, "error": "pont muet"}
+                out = Path(_re.search(r"out = '([^']+)'", code).group(1))
+                noeuds = zs.valider_squelette(_squelette())
+                src, _ = _obj_sur(noeuds, tmp_path)
+                out.write_text(src.read_text())
+                return {"ok": True, "result": {"exporte": True, "points": 18}}
+            if "Tool:Import" in code:
+                return ({"ok": True, "result": {"peinte": "!:/tmp/creature_peint", "points": 18}}
+                        if import_ok else {"ok": False, "error": "import refusé"})
+            raise AssertionError(code[:80])
+
+        monkeypatch.setattr(zs, "appeler", faux_appel)
+        monkeypatch.setattr(zs, "dossier_apercus", lambda: tmp_path / "apercus")
+        vus = {}
+        monkeypatch.setattr(zs, "rendre_apercu", lambda nom, vue, cadrer=True, fond_blanc=False:
+                            vus.update(fond_blanc=fond_blanc) or {"status": "ok"})
+        return codes, vus
+
+    def _creer(self, **kw):
+        import asyncio
+        outil = getattr(zs.create_creature, "fn", zs.create_creature)
+        return asyncio.run(outil(**kw))
+
+    def test_couleur_par_partie_export_peinture_import(self, monkeypatch, tmp_path):
+        codes, vus = self._monter(monkeypatch, tmp_path)
+        sq = _squelette()
+        sq[2]["couleur"] = [200, 0, 0]
+        rep = self._creer(squelette=sq, couleur=[50, 50, 50], fond="blanc")
+        assert rep["status"] == "ok" and rep["peinte"] == "!:/tmp/creature_peint"
+        assert "18 sommets peints" in rep["peinture"] and vus["fond_blanc"] is True
+        assert ["Make Adaptive Skin" in codes[0], "Tool:Export" in codes[1], "Tool:Import" in codes[2]] == [True] * 3
+        # Fichiers de travail effacés.
+        assert list((tmp_path / "apercus").glob("*.obj")) == []
+
+    def test_sans_couleur_par_partie_rien_n_est_exporte(self, monkeypatch, tmp_path):
+        codes, vus = self._monter(monkeypatch, tmp_path)
+        rep = self._creer(squelette=_squelette(), couleur=[50, 50, 50])
+        assert len(codes) == 1 and "peinte" not in rep and vus["fond_blanc"] is False
+
+    @pytest.mark.parametrize("export_ok, import_ok, cause", [(False, True, "export"), (True, False, "import")])
+    def test_echec_de_peinture_nomme_sans_casser_la_creature(self, monkeypatch, tmp_path,
+                                                             export_ok, import_ok, cause):
+        self._monter(monkeypatch, tmp_path, export_ok, import_ok)
+        rep = self._creer(squelette=_squelette(), taches=[{"centre": [0, 0, 0], "rayon": 1,
+                                                           "couleur": [1, 2, 3]}])
+        assert rep["status"] == "ok" and rep["peau"] == "Skin_ZSphere" and "peinte" not in rep
+        assert rep["peinture"].startswith("non faite") and cause in rep["peinture"]
+
+    def test_avertissements_remontes(self, monkeypatch, tmp_path):
+        self._monter(monkeypatch, tmp_path)
+        rep = self._creer(squelette=_noeuds(_ARAIGNEE_KLODY))
+        assert len(rep["avertissements"]) == 4
