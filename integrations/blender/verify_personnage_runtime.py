@@ -129,6 +129,27 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
                 for vetements in par_genre.values():
                     checks[f'tenue_{tenue}_installee'] = checks.get(f'tenue_{tenue}_installee', True) \
                         and all(mod._choisir('clothes', nom)[0] == nom for nom in vetements)
+            # Mineur : habillé quoi qu'on demande, à la taille de son âge, jamais sculpté ni détaillé.
+            enfant = mod.create_human_figure(gender='enfant', location_x=40.0, output_path=f'{tmp}/enfant.png')
+            checks['enfant_habille_d_office'] = enfant['status'] == 'ok' and enfant['style'] == 'modulable' \
+                and enfant['personnage'] == 'Enfant' and len(enfant['tenue']['vetements']) == 2 \
+                and enfant['morphologie']['age_years'] == 8.0 and 'mineur' in enfant
+            # Toutes les pièces : les pieds du corps sont masqués sous les chaussures.
+            cimes = [(o.matrix_world @ Vector(c)).z for o in mod._descendants(scene.objects['Enfant'])
+                     if o.type == 'MESH' for c in o.bound_box]
+            checks['enfant_a_sa_taille'] = enfant['hauteur_m'] == 1.28 \
+                and 1.24 < max(cimes) < 1.36 and min(cimes) > -0.05
+            force = mod.create_human_figure(name='Force', gender='fille', age_years=12, style='sculpte',
+                                            full_anatomy=True, outfit='sport', clothes=['shoes01'],
+                                            muscle=1.0, location_x=42.0, preview=False)
+            checks['mineur_rien_ne_le_deshabille'] = force['style'] == 'modulable' \
+                and force['tenue']['vetements'] == ['female_casualsuit01', 'shoes04'] \
+                and force['morphologie']['muscle'] == 0.4 and 'anatomie' not in force \
+                and all(mot in force['mineur'] for mot in ('full_anatomy refusé', 'clothes ignoré', "'sport' remplacé"))
+            ado = mod.create_human_figure(name='Ado', age_years=17.9, full_anatomy=True, location_x=44.0, preview=False)
+            checks['dix_sept_ans_est_mineur'] = ado['style'] == 'modulable' and 'mineur' in ado and bool(ado['tenue'])
+            adulte = mod.create_human_figure(name='Adulte', age_years=18, location_x=46.0, preview=False)
+            checks['dix_huit_ans_est_adulte'] = 'mineur' not in adulte and adulte['hauteur_m'] == 1.8
             try:
                 mod.create_human_figure(name='Faux2', outfit='scaphandre', preview=False)
                 checks['outfit_inconnu_refuse'] = False
@@ -198,6 +219,8 @@ with tempfile.TemporaryDirectory(prefix='klody-personnage-') as tmp:
             and apres['materials'] - blocs['materials'] in (0, 1)
         complet = mod.create_human_figure(name='Complet', full_anatomy=True, location_x=-2.0, preview=False)
         checks['anatomie_complete_sculptee'] = complet['style'] == 'sculpte'
+        checks['anatomie_dite_dans_le_resultat'] = complet['anatomie'].startswith('complète') \
+            and 'full_anatomy=true' in mod.create_human_figure(name='Neutre', location_x=-4.0, preview=False)['anatomie']
         checks['anatomie_complete_plus_de_matiere'] = len(scene.objects['Complet'].data.vertices) > len(corps.data.vertices)
         faux = mod.create_human_figure(name='Faux', library_blend=f'{tmp}/absent.blend', preview=False)
         checks['chemin_absent_retombe_sur_la_bibliotheque'] = faux['style'] == 'sculpte'

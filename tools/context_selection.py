@@ -25,7 +25,10 @@ def matches(text: str, aliases: tuple[str, ...]) -> bool:
 SERVER_ALIASES = {
     "blender": ("blender", "bpy", "geometry nodes", "cycles", "eevee",
                 "z-anatomy", "z anatomy", "z-anatomie", "z anatomy3d",
-                "humgen", "humgen3d", "human generator"),
+                "humgen", "humgen3d", "human generator",
+                # Vécu le 2026-12-16 : « Cree moi un enfant en 3D », sans le mot Blender,
+                # ne chargeait AUCUN outil Blender ⇒ « Outil inconnu », 8 scripts à tâtons.
+                "en 3d", "personnage 3d", "modele 3d", "modelisation 3d"),
     "unity": ("unity", "unity3d", "unity 6", "gameobject", "prefab", "urp"),
     "ableton": ("ableton", "ableton live", "session live"),
     "reaper": ("reaper", "reascript"),

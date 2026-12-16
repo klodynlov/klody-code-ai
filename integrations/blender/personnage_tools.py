@@ -22,19 +22,24 @@ def register(mcp, send_code=None):
         from blmcp.tools_helpers.connection import send_code
 
     @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-    def create_human_figure(name: str = '', gender: str = 'homme', height_m: float = 1.80,
-                            style: str = 'sculpte', age_years: float = 25.0, muscle: float = 0.7,
+    def create_human_figure(name: str = '', gender: str = 'homme', height_m: float = 0.0,
+                            style: str = 'sculpte', age_years: float = 0.0, muscle: float = 0.7,
                             weight: float = 0.5, rig: bool = False, dressed: bool = False,
                             outfit: str = '', skin: str = '', hair: str = '', clothes: list[str] | None = None,
                             full_anatomy: bool = False,
                             location_x: float = 0.0, location_y: float = 0.0,
                             replace: bool = False, output_path: str = '') -> dict:
-        """Crée un personnage humain 3D complet : homme ou femme, corps, mannequin, bonhomme.
+        """Crée un personnage humain 3D complet : homme, femme ou enfant, corps, mannequin.
 
-        À utiliser pour toute demande « crée un homme / une femme / un personnage / un humain
-        en 3D » : un seul appel, ne pas écrire de script à la place. Trois styles :
+        À utiliser pour toute demande « crée un homme / une femme / un enfant / un personnage
+        / un humain en 3D » : un seul appel, ne pas écrire de script à la place.
+        gender : 'homme', 'femme', 'enfant', 'garçon' ou 'fille'. ENFANT : gender='enfant'
+        (8 ans si age_years n'est pas donné) ou age_years < 18 ; il sort toujours habillé,
+        à la taille de son âge, en style modulable. Trois styles :
         - 'sculpte' (défaut) : corps d'homme réaliste d'une pièce, muscles modelés, teinte
-          argile (Z-Anatomy). Homme adulte seulement ; neutre sauf full_anatomy=true.
+          argile (Z-Anatomy). Homme adulte seulement. Mannequin neutre par défaut ; si
+          l'utilisateur demande l'anatomie complète / les organes génitaux d'un ADULTE :
+          full_anatomy=true. Refusé pour un mineur.
         - 'modulable' : corps MPFB/MakeHuman, HOMME OU FEMME, teinte argile, réglable par
           age_years (1-90), muscle (0-1) et weight (0-1, corpulence) ; rig=true ajoute un
           squelette pour le poser. Choisi d'office pour gender='femme', un enfant, une
@@ -53,8 +58,9 @@ def register(mcp, send_code=None):
         Retire le cube du fichier de démarrage, cadre la vue 3D, rend un aperçu PNG et MESURE
         ce qu'on y voit : le résultat donne `apercu.fichier` et `apercu.couverture_pct` ;
         status 'vide' = rien de visible, à corriger avant de répondre. `repli` dit quand le
-        style demandé n'a pas pu être servi. height_m : taille en mètres. name vide = « Homme »
-        ou « Femme » selon gender. Un name déjà créé
+        style demandé n'a pas pu être servi. height_m : taille en mètres, 0 = taille de l'âge
+        (1,80 m adulte). age_years : 0 = 25 ans, ou 8 pour un enfant. name vide = le genre
+        demandé (« Homme », « Femme », « Enfant »…). Un name déjà créé
         est réutilisé tel quel si la demande est identique, et reconstruit si elle diffère.
         """
         # Pas de locals() : dans une fermeture il embarque `send_code` lui-même.
