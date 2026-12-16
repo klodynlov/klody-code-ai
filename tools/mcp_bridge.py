@@ -29,7 +29,7 @@ _CALL_TIMEOUT = 60.0
 # boucle cerveau → juge vision, streaming G-code) — 60 s les tuerait à mi-course
 # alors que le serveur, lui, continue. Surcharge par env KLODY_MCP_CALL_TIMEOUTS
 # ('{"laser": 900}'), sinon ces valeurs. Un serveur absent garde _CALL_TIMEOUT.
-_DEFAULT_CALL_TIMEOUTS: dict[str, float] = {"laser": 600.0, "blender": 120.0}
+_DEFAULT_CALL_TIMEOUTS: dict[str, float] = {"laser": 600.0, "blender": 120.0, "zbrush": 150.0}
 
 
 def _parse_timeouts(raw: str) -> dict[str, float]:

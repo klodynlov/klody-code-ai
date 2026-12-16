@@ -130,3 +130,31 @@ class TestRoute:
         assert client.get("/api/blender/apercu/piege.png").status_code == 404
         assert apercu_blender.note_pour_le_chat(
             "mcp__blender__render_preview", _resultat(dossier / "piege.png")) == ""
+
+
+class TestApercuZBrush:
+    """Même voie pour ZBrush (2026-12-16) : son dossier, sa route, rien d'autre."""
+
+    def test_un_apercu_zbrush_donne_sa_route(self, dossier: Path):
+        zdir = dossier.parent / "klody_zbrush"
+        zdir.mkdir()
+        image = zdir / "apercu_dragon.png"
+        image.write_bytes(b"\x89PNG")
+        note = apercu_blender.note_pour_le_chat("mcp__zbrush__create_creature", _resultat(image))
+        assert "/api/zbrush/apercu/apercu_dragon.png?v=" in note
+
+    def test_un_apercu_blender_cite_par_zbrush_n_est_pas_servi(self, dossier: Path):
+        dossier.mkdir(exist_ok=True)
+        image = dossier / "apercu_Homme.png"
+        image.write_bytes(b"\x89PNG")
+        assert apercu_blender.note_pour_le_chat("mcp__zbrush__render_preview", _resultat(image)) == ""
+
+    def test_route_zbrush_ne_sert_que_son_dossier(self, client: TestClient, dossier: Path):
+        dossier.mkdir(exist_ok=True)
+        (dossier / "apercu_Homme.png").write_bytes(b"\x89PNG")
+        assert client.get("/api/zbrush/apercu/apercu_Homme.png").status_code == 404
+        zdir = dossier.parent / "klody_zbrush"
+        zdir.mkdir()
+        (zdir / "apercu_dragon.png").write_bytes(b"\x89PNG")
+        r = client.get("/api/zbrush/apercu/apercu_dragon.png")
+        assert r.status_code == 200 and r.content == b"\x89PNG"
