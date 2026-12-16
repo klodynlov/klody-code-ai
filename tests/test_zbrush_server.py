@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import socket
+import struct
 import subprocess
 import threading
 from pathlib import Path
@@ -19,7 +20,6 @@ from typing import ClassVar
 import numpy as np
 import pytest
 from klody_mcp import zbrush_server as zs
-from PIL import Image
 from tools.context_selection import select_servers
 
 
@@ -89,37 +89,100 @@ class TestRefusModal:
         assert rep["ok"] is False and "NoiseMaker" in rep["error"] and envoye == []
 
 
+def _ecrire_bmp(chemin, rgb, bits=24, de_haut_en_bas=False):
+    """Écrit un BMP non compressé comme Document:Export de ZBrush (24 bits, bas en haut)."""
+    h, w, _ = rgb.shape
+    octets = bits // 8
+    pas = (w * bits + 31) // 32 * 4
+    lignes = np.zeros((h, pas), dtype=np.uint8)
+    pixels = rgb[:, :, ::-1]  # RGB → BGR
+    if octets == 4:
+        pixels = np.concatenate([pixels, np.full((h, w, 1), 255, np.uint8)], axis=2)
+    lignes[:, : w * octets] = pixels.reshape(h, w * octets)
+    if not de_haut_en_bas:
+        lignes = lignes[::-1]
+    donnees = lignes.tobytes()
+    entete = struct.pack("<2sIHHI", b"BM", 54 + len(donnees), 0, 0, 54)
+    dib = struct.pack("<IiiHHIIiiII", 40, w, -h if de_haut_en_bas else h, 1, bits, 0,
+                      len(donnees), 2835, 2835, 0, 0)
+    chemin.write_bytes(entete + dib + donnees)
+
+
 class TestCouverture:
+    """Jugé sur un BMP lu par numpy seul. Vécu le 2026-12-16 (PR #359) : avec
+    Pillow, absent du lock, ce module n'était même pas collecté en CI."""
+
     @staticmethod
-    def _fond(h=120, w=160) -> np.ndarray:
-        # Dégradé VERTICAL, comme le canvas ZBrush.
+    def _fond(h=120, w=161) -> np.ndarray:
+        # Dégradé VERTICAL, comme le canvas ZBrush ; largeur impaire = lignes complétées.
         ligne = np.linspace(0, 70, h, dtype=np.uint8)[:, None, None]
         return np.repeat(np.repeat(ligne, w, axis=1), 3, axis=2)
 
     def test_fond_seul_est_vide(self, tmp_path):
-        p = tmp_path / "vide.png"
-        Image.fromarray(self._fond()).save(p)
+        p = tmp_path / "vide.bmp"
+        _ecrire_bmp(p, self._fond())
         assert zs.couverture_pct(p) < zs.COUVERTURE_MIN_PCT
 
     def test_objet_mesure(self, tmp_path):
         img = self._fond()
-        img[40:80, 50:110] = (60, 140, 50)  # 40×60 sur 120×160 = 12,5 %
-        p = tmp_path / "objet.png"
-        Image.fromarray(img).save(p)
+        img[40:80, 50:110] = (60, 140, 50)  # 40×60 sur 120×161 ≈ 12,4 %
+        p = tmp_path / "objet.bmp"
+        _ecrire_bmp(p, img)
         assert 11 < zs.couverture_pct(p) < 14
 
-    def test_image_vide_jamais_un_succes(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("bits, de_haut_en_bas", [(24, False), (24, True), (32, False)])
+    def test_lecture_bmp_exacte(self, tmp_path, bits, de_haut_en_bas):
+        rng = np.random.default_rng(0)
+        img = rng.integers(0, 256, (7, 13, 3), dtype=np.uint8)
+        p = tmp_path / "t.bmp"
+        _ecrire_bmp(p, img, bits, de_haut_en_bas)
+        assert np.array_equal(zs.lire_bmp_rgb(p), img.astype(np.int16))
+
+    @pytest.mark.parametrize("contenu", [b"", b"PNG" + bytes(60), b"BM" + bytes(52)])
+    def test_fichier_illisible_jamais_juge(self, tmp_path, contenu):
+        p = tmp_path / "x.bmp"
+        p.write_bytes(contenu)
+        assert zs.couverture_pct(p) is None
+        assert zs.couverture_pct(tmp_path / "absent.bmp") is None
+
+    def test_bmp_tronque_jamais_juge(self, tmp_path):
+        p = tmp_path / "t.bmp"
+        _ecrire_bmp(p, self._fond())
+        p.write_bytes(p.read_bytes()[:-500])
+        assert zs.couverture_pct(p) is None
+
+    def _rendre(self, tmp_path, monkeypatch, img):
         monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+        vus = {}
 
         def faux_appel(code):
-            chemin = Path(tmp_path / zs.NOM_DOSSIER_APERCUS / "apercu_x.png")
-            chemin.parent.mkdir(parents=True, exist_ok=True)
-            Image.fromarray(self._fond()).save(chemin)
+            vus["code"] = code
+            dossier = Path(tmp_path / zs.NOM_DOSSIER_APERCUS)
+            dossier.mkdir(parents=True, exist_ok=True)
+            (dossier / "apercu_x.png").write_bytes(b"png")
+            if img is not None:
+                _ecrire_bmp(dossier / "apercu_x.bmp", img)
             return {"ok": True, "result": {"exporte": True, "outil": "Skin_ZSphere_1", "edit": True}}
 
         monkeypatch.setattr(zs, "appeler", faux_appel)
-        rep = zs.rendre_apercu("x")
+        return zs.rendre_apercu("x"), vus["code"]
+
+    def test_image_vide_jamais_un_succes(self, tmp_path, monkeypatch):
+        rep, code = self._rendre(tmp_path, monkeypatch, self._fond())
         assert rep["status"] == "vide" and "IMAGE VIDE" in rep["error"]
+        # Le script exporte bien les DEUX fichiers, et le BMP de jugement est effacé.
+        assert code.count('zbc.press("Document:Export")') == 2 and "apercu_x.bmp" in code
+        assert not (tmp_path / zs.NOM_DOSSIER_APERCUS / "apercu_x.bmp").exists()
+
+    def test_objet_visible_est_ok(self, tmp_path, monkeypatch):
+        img = self._fond()
+        img[30:90, 40:120] = (200, 40, 40)
+        rep, _ = self._rendre(tmp_path, monkeypatch, img)
+        assert rep["status"] == "ok" and rep["apercu"].endswith("apercu_x.png")
+
+    def test_bmp_absent_non_juge_jamais_ok(self, tmp_path, monkeypatch):
+        rep, _ = self._rendre(tmp_path, monkeypatch, None)
+        assert rep["status"] == "non_juge" and "BMP" in rep["note"]
 
 
 class TestPont:

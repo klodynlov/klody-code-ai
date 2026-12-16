@@ -178,7 +178,9 @@ def _servir(conn: socket.socket) -> None:
             conn.settimeout(30)
             conn.sendall(json.dumps(resp).encode() + b"\n")
         except OSError:
-            pass
+            # Client parti avant la réponse (délai dépassé côté MCP) : rien à qui
+            # répondre, et `_servir` tourne dans le timer de ZBrush — ne jamais lever.
+            return
 
 
 def _tick(_ctx) -> None:

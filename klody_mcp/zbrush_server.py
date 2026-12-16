@@ -233,8 +233,44 @@ def _nom_fichier(nom: str) -> str:
     return propre or "objet"
 
 
+def lire_bmp_rgb(chemin: Path) -> Any:
+    """BMP non compressé (24 ou 32 bits) → tableau numpy RGB int16, ou None.
+
+    Pourquoi BMP : vécu le 2026-12-16 (PR #359), la mesure lisait le PNG avec
+    Pillow, absent de requirements.lock — présent par hasard dans le venv local,
+    absent en CI (module de test non collecté) et dans tout venv réinstallé, où
+    chaque aperçu serait tombé en « non jugé ». ZBrush exporte aussi en BMP
+    (10 ms, mesuré) : numpy seul suffit, aucune dépendance de plus.
+    """
+    import numpy as np
+
+    try:
+        brut = chemin.read_bytes()
+    except OSError:
+        return None
+    if len(brut) < 54 or brut[:2] != b"BM":
+        return None
+    debut = int.from_bytes(brut[10:14], "little")
+    largeur = int.from_bytes(brut[18:22], "little", signed=True)
+    hauteur = int.from_bytes(brut[22:26], "little", signed=True)
+    bits = int.from_bytes(brut[28:30], "little")
+    compression = int.from_bytes(brut[30:34], "little")
+    if largeur <= 0 or hauteur == 0 or bits not in (24, 32) or compression not in (0, 3):
+        return None
+    octets = bits // 8
+    pas = (largeur * bits + 31) // 32 * 4
+    h = abs(hauteur)
+    if debut + pas * h > len(brut):
+        return None
+    lignes = np.frombuffer(brut, dtype=np.uint8, count=pas * h, offset=debut).reshape(h, pas)
+    bgr = lignes[:, : largeur * octets].reshape(h, largeur, octets)[:, :, :3]
+    if hauteur > 0:  # lignes stockées de bas en haut
+        bgr = bgr[::-1]
+    return bgr[:, :, ::-1].astype(np.int16)
+
+
 def couverture_pct(chemin: Path) -> float | None:
-    """Part de l'image occupée par l'objet, ou None si on ne peut pas juger.
+    """Part de l'image (BMP) occupée par l'objet, ou None si on ne peut pas juger.
 
     Le fond du canvas ZBrush est un dégradé VERTICAL : chaque ligne est
     uniforme. Un pixel qui s'écarte de la médiane de sa ligne de plus de 18
@@ -242,13 +278,10 @@ def couverture_pct(chemin: Path) -> float | None:
     """
     try:
         import numpy as np
-        from PIL import Image
     except ImportError:
         return None
-    try:
-        with Image.open(chemin) as img:
-            a = np.asarray(img.convert("RGB"), dtype=np.int16)
-    except OSError:
+    a = lire_bmp_rgb(chemin)
+    if a is None:
         return None
     fond = np.median(a, axis=1, keepdims=True)
     objet = np.abs(a - fond).max(axis=2) > 18
@@ -272,10 +305,15 @@ if cadrer or vue is not None:
         s = 0.6 * min(w, h) / taille
     zbc.set_transform(w/2, h/2, 0, s, s, s, rx, ry, rz)
 out = {str(chemin)!r}
+juge = {str(chemin.with_suffix(".bmp"))!r}
 os.makedirs(os.path.dirname(out), exist_ok=True)
-if os.path.exists(out):
-    os.remove(out)
+for f in (out, juge):
+    if os.path.exists(f):
+        os.remove(f)
 zbc.set_next_filename(out)
+zbc.press("Document:Export")
+# Même vue, en BMP : c'est lui qui est jugé (lisible sans Pillow), puis effacé.
+zbc.set_next_filename(juge)
 zbc.press("Document:Export")
 result = {{"exporte": os.path.exists(out), "outil": zbc.get_active_tool_path(),
           "edit": bool(zbc.get("Transform:Edit"))}}
@@ -289,7 +327,9 @@ def rendre_apercu(nom: str, vue: list[float] | None = None, cadrer: bool = True)
         return {"status": "erreur", "error": rep.get("error")}
     if not rep["result"].get("exporte"):
         return {"status": "erreur", "error": "Document:Export n'a écrit aucun fichier"}
-    pct = couverture_pct(chemin)
+    juge = chemin.with_suffix(".bmp")
+    pct = couverture_pct(juge)
+    juge.unlink(missing_ok=True)
     if pct is None:
         statut = "non_juge"
     elif pct < COUVERTURE_MIN_PCT:
@@ -301,7 +341,7 @@ def rendre_apercu(nom: str, vue: list[float] | None = None, cadrer: bool = True)
     if statut == "vide":
         sortie["error"] = "IMAGE VIDE : aucun objet visible sur le canvas. Ne pas annoncer de succès."
     elif statut == "non_juge":
-        sortie["note"] = "Pillow/numpy absents : image écrite mais non jugée."
+        sortie["note"] = "BMP de jugement absent ou illisible (ou numpy absent) : image écrite mais non jugée."
     return sortie
 
 
