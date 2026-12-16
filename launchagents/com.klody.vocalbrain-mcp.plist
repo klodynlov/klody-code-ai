@@ -38,6 +38,11 @@
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <!-- Zéro réseau Hugging Face au chargement des modèles (2026-10-02). Le
+             téléchargement explicite du catalogue passe par un sous-processus
+             (vocalbrain/models/download.py). -->
+        <key>HF_HUB_OFFLINE</key>
+        <string>1</string>
     </dict>
 </dict>
 </plist>
