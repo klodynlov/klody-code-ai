@@ -26,11 +26,11 @@ Klody API → http://127.0.0.1:8106/mcp → 127.0.0.1:9879 → ZBrush ouvert
 |---|---|
 | `zbrush_status` | ouvert ? pont ? outil actif, mode Edit, points/faces. N'ouvre rien |
 | `launch_zbrush` | ouvre ZBrush avec le pont, attend ≤ 90 s ; ne relance JAMAIS un ZBrush ouvert |
-| `create_creature` | squelette de ZSpheres (y vers le haut) → Adaptive Skin lisse → couleur → aperçu jugé |
+| `create_creature` | squelette de ZSpheres (y vers le haut) → Adaptive Skin lisse → couleur (globale, par partie, taches) → aperçu jugé, fond blanc en option ; `avertissements` si des branches se chevauchent |
 | `create_object` | primitive (Sphere3D, Cube3D…) → PolyMesh3D sculptable → aperçu jugé |
 | `create_revolution` | profil de rayons (pied → ouverture) tourné autour de y → OBJ → `Tool:Import` → aperçu jugé ; paroi épaisse étanche par défaut (vase, bol, bouteille, colonne) |
 | `execute_zbrush_code` | Python libre dans ZBrush ; refuse les appels qui ouvrent un modal |
-| `render_preview` | `Document:Export` en PNG + part d'image couverte ; < 0,5 % ⇒ `vide` |
+| `render_preview` | `Document:Export` en PNG + part d'image couverte ; < 0,5 % ⇒ `vide` ; `fond="blanc"` en option |
 | `export_mesh` | OBJ dans `~/Documents/Klody-ZBrush/` (sous le dossier personnel seulement) |
 
 Tout outil de création ouvre ZBrush s'il est fermé (refus de connexion seul : un délai
@@ -89,6 +89,23 @@ s'affichent dans le chat de l'app par `/api/zbrush/apercu/<nom>.png`
   boîte ±1 (forme intacte) et nomme l'outil d'après le chemin du fichier.
 - **Document vierge** : `query_mesh3d` lève « Unable to begin a Script tool
   editing-session » ; `zbrush_status` le dit (`maillage`) au lieu de « pont occupé ».
+- **Aucune peinture par sommet en script.** `Color:FillObject` remplit tout l'outil.
+  Couleur par partie (vécu le 2026-12-16, araignée « corps brun, pattes grises, croix
+  rouge ») : la peau est exportée en OBJ — même repère que le squelette, y vers le haut,
+  échelle 1 (mesuré à 1-3 %) —, chaque sommet prend la couleur de la ZSphere la plus
+  proche (distance − rayon), les `#MRGB` sont réécrits (`ff` + RRGGBB, 64 par ligne,
+  juste après les `v`), puis l'OBJ est réimporté sur `Tool:Cube3D` (outil `!:<chemin>`).
+  En dessous de 50 k points la peau est d'abord divisée une fois (`Tool:Geometry:Divide`,
+  21 k → 84 k) : sinon une tache sur l'abdomen tombe sur une poignée de sommets. Les
+  taches sont ramenées sur la peau : posées « au sommet » des ZSpheres, elles ne
+  touchaient que 19 sommets (la peau passe sous ce sommet), 112 une fois ancrées.
+- **Fond blanc** : `zbc.set_color(255, 255, 255)` + `Document:Back`, avec
+  `Document:Range` à 0, sinon le dégradé reste. `zbc.set_color` refuse les flottants
+  que rend `zbc.get("Color:R")` (TypeError) : les arrondir. `Document:Back` ne se relit
+  qu'en partie (canal rouge seul) : le fond est restauré en gris de même valeur, exact
+  pour le fond gris par défaut.
+- ❌ **Ombre portée : `Render:BPR` pressé par script n'a aucun effet** (rend la main en
+  2 ms, rien de changé dans l'export, même 8 s plus tard). Non exposé.
 - **Qwen passe les listes en chaîne JSON** (`"couleur": "[139, 0, 0]"`) et rejouait
   l'appel refusé 3 fois : les paramètres liste acceptent aussi la chaîne.
 

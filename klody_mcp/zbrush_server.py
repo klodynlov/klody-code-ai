@@ -311,10 +311,21 @@ def couverture_pct(chemin: Path) -> float | None:
     return round(float(objet.mean()) * 100, 2)
 
 
-def _code_apercu(chemin: Path, vue: list[float] | None, cadrer: bool) -> str:
+def _code_apercu(chemin: Path, vue: list[float] | None, cadrer: bool, fond_blanc: bool = False) -> str:
     return f"""
 import os
 w, h = zbc.get("Document:Width"), zbc.get("Document:Height")
+fond_blanc = {fond_blanc!r}
+if fond_blanc:
+    # `Document:Back` ne se RELIT qu'en partie (canal rouge seul, mesuré le
+    # 2026-12-16) : on restaure un gris neutre de même valeur. Le fond par défaut
+    # de ZBrush est gris, donc restauré à l'identique ; un fond coloré, non.
+    principale = [int(round(zbc.get(c))) for c in ("Color:R", "Color:G", "Color:B")]
+    fond_avant = int(round(zbc.get("Document:Back")))
+    degrade_avant = zbc.get("Document:Range")
+    zbc.set("Document:Range", 0)
+    zbc.set_color(255, 255, 255)
+    zbc.press("Document:Back")
 vue = {vue!r}
 cadrer = {cadrer!r}
 if cadrer or vue is not None:
@@ -338,14 +349,20 @@ zbc.press("Document:Export")
 # Même vue, en BMP : c'est lui qui est jugé (lisible sans Pillow), puis effacé.
 zbc.set_next_filename(juge)
 zbc.press("Document:Export")
+if fond_blanc:
+    zbc.set("Document:Range", degrade_avant)
+    zbc.set_color(fond_avant, fond_avant, fond_avant)
+    zbc.press("Document:Back")
+    zbc.set_color(*principale)
 result = {{"exporte": os.path.exists(out), "outil": zbc.get_active_tool_path(),
           "edit": bool(zbc.get("Transform:Edit"))}}
 """
 
 
-def rendre_apercu(nom: str, vue: list[float] | None = None, cadrer: bool = True) -> dict:
+def rendre_apercu(nom: str, vue: list[float] | None = None, cadrer: bool = True,
+                  fond_blanc: bool = False) -> dict:
     chemin = dossier_apercus() / f"apercu_{_nom_fichier(nom)}.png"
-    rep = appeler(_code_apercu(chemin, vue, cadrer))
+    rep = appeler(_code_apercu(chemin, vue, cadrer, fond_blanc))
     if not rep.get("ok"):
         return {"status": "erreur", "error": rep.get("error")}
     if not rep["result"].get("exporte"):
@@ -399,14 +416,200 @@ def valider_squelette(noeuds: list[dict]) -> list[dict]:
         if not 0 < r <= 50 or max(abs(x), abs(y), abs(z)) > 500:
             raise ValueError(f"ZSphere {nom!r} : rayon dans ]0, 50], coordonnées dans ±500")
         vus.add(nom)
-        propres.append({"name": nom, "parent": parent, "x": x, "y": y, "z": z, "radius": r})
+        propre: dict[str, Any] = {"name": nom, "parent": parent, "x": x, "y": y, "z": z, "radius": r}
+        if n.get("couleur") is not None:
+            try:
+                propre["couleur"] = _couleur(n["couleur"])
+            except ValueError as e:
+                raise ValueError(f"ZSphere {nom!r} : {e}") from e
+        propres.append(propre)
     if racines != 1 or propres[0]["parent"] is not None:
         raise ValueError("squelette : exactement UNE racine, et en premier")
     return propres
 
 
+# --------------------------------------------------------------------------- #
+# Couleur par partie                                                          #
+# --------------------------------------------------------------------------- #
+
+# ZBrush n'offre aucune peinture par sommet en script : `Color:FillObject` remplit
+# TOUT l'outil d'une couleur. Vécu le 2026-12-16 (araignée « corps brun, pattes
+# grises, croix rouge ») : la peau est exportée en OBJ, chaque sommet prend la
+# couleur de la ZSphere la plus proche, puis l'OBJ revient avec ses `#MRGB`
+# (format de polypaint que ZBrush écrit et relit). Mesuré : l'OBJ exporté est dans
+# le repère du squelette, y vers le haut, échelle 1 (boîte englobante à 1-3 %).
+COULEUR_PAR_DEFAUT = [180, 180, 180]
+# Sous ce nombre de points, la peinture bave (une tache de 0,07 sur l'abdomen,
+# croix illisible) : la peau est subdivisée une fois avant l'export.
+POINTS_MIN_PEINTURE = 50_000
+MAX_TACHES = 30
+
+
+def couleurs_par_noeud(noeuds: list[dict], defaut: list[int] | None) -> list[list[int]]:
+    """Couleur de chaque ZSphere : la sienne, sinon celle de son parent (héritée)."""
+    base = defaut or COULEUR_PAR_DEFAUT
+    resolues: dict[str, list[int]] = {}
+    for n in noeuds:
+        resolues[n["name"]] = n.get("couleur") or (resolues[n["parent"]] if n["parent"] else base)
+    return [resolues[n["name"]] for n in noeuds]
+
+
+def valider_taches(taches: Any) -> list[dict]:
+    """Taches de couleur sphériques : `{"centre": [x, y, z], "rayon": r, "couleur": [r, g, b]}`."""
+    lu = _liste(taches, "taches")
+    if lu is None:
+        return []
+    if len(lu) > MAX_TACHES:
+        raise ValueError(f"taches : au plus {MAX_TACHES}")
+    propres = []
+    for i, t in enumerate(lu):
+        if not isinstance(t, dict):
+            raise ValueError(f"tache n°{i} : objet attendu")
+        try:
+            centre = [float(v) for v in _liste(t.get("centre"), f"tache n°{i} centre")]
+            rayon = float(t.get("rayon", 0))
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"tache n°{i} : centre [x, y, z] et rayon numériques") from e
+        if len(centre) != 3 or not 0 < rayon <= 50:
+            raise ValueError(f"tache n°{i} : centre [x, y, z], rayon dans ]0, 50]")
+        try:
+            rgb = _couleur(t.get("couleur"))
+        except ValueError as e:
+            raise ValueError(f"tache n°{i} : {e}") from e
+        if rgb is None:
+            raise ValueError(f"tache n°{i} : couleur [r, g, b] obligatoire")
+        propres.append({"centre": centre, "rayon": rayon, "couleur": rgb})
+    return propres
+
+
+def peindre_obj(source: Path, cible: Path, noeuds: list[dict], couleurs: list[list[int]],
+                taches: list[dict]) -> dict:
+    """Écrit `cible` = `source` avec un `#MRGB` par sommet, couleur de la ZSphere la plus proche.
+
+    Lève ValueError si l'OBJ n'est pas dans le repère du squelette : peindre au
+    hasard en annonçant « corps brun, pattes grises » serait pire que ne rien peindre.
+    """
+    import numpy as np  # dépendance du venv ; importée ici comme couverture_pct
+
+    lignes = source.read_text(errors="replace").splitlines()
+    sommets = [ligne for ligne in lignes if ligne.startswith("v ")]
+    if not sommets:
+        raise ValueError("OBJ exporté sans sommet")
+    v = np.array([[float(c) for c in ligne.split()[1:4]] for ligne in sommets])
+    centres = np.array([[n["x"], n["y"], n["z"]] for n in noeuds])
+    rayons = np.array([n["radius"] for n in noeuds])
+    proche = np.empty(len(v), dtype=int)
+    ecart = np.empty(len(v))
+    # Par paquets : 84 k sommets × 300 ZSpheres × 3 en un bloc = 600 Mo.
+    for i in range(0, len(v), 4096):
+        d = np.linalg.norm(v[i:i + 4096, None, :] - centres[None], axis=2) - rayons[None]
+        proche[i:i + 4096] = d.argmin(1)
+        ecart[i:i + 4096] = d.min(1)
+    taille = float(np.ptp(centres, axis=0).max() + 2 * rayons.max())
+    if float(np.median(np.abs(ecart))) > 0.1 * taille:
+        raise ValueError("l'OBJ exporté n'est pas dans le repère du squelette : peinture annulée")
+    c = np.array(couleurs)[proche]
+    touches = 0
+    for t in taches:
+        # Centre RAMENÉ au point de peau le plus proche. Vécu le 2026-12-16 : 9 taches
+        # posées « sur le dos » d'après les ZSpheres n'effleuraient que 19 sommets —
+        # la peau passe sous le sommet théorique des sphères — et la croix sortait
+        # en points épars. Le modèle ne connaît pas la peau ; il désigne un endroit.
+        ancre = v[np.linalg.norm(v - np.array(t["centre"]), axis=1).argmin()]
+        dedans = np.linalg.norm(v - ancre, axis=1) <= t["rayon"]
+        c[dedans] = t["couleur"]
+        touches += int(dedans.sum())
+    hexa = [f"ff{int(r):02x}{int(g):02x}{int(b):02x}" for r, g, b in c]
+    mrgb = ["#MRGB " + "".join(hexa[i:i + 64]) for i in range(0, len(hexa), 64)]
+    gardees = [ligne for ligne in lignes if not ligne.startswith("#MRGB")]
+    # ZBrush écrit ses `#MRGB` juste après les sommets ; on les remet au même endroit.
+    dernier = max(i for i, ligne in enumerate(gardees) if ligne.startswith("v "))
+    cible.write_text("\n".join(gardees[:dernier + 1] + mrgb + gardees[dernier + 1:]) + "\n")
+    return {"sommets": len(v), "taches_sommets": touches}
+
+
+def _code_export_peau(peau: str, chemin: Path) -> str:
+    return f"""
+import os
+zbc.press("Tool:" + {peau!r})
+if zbc.query_mesh3d(0)[0] < {POINTS_MIN_PEINTURE}:
+    zbc.press("Tool:Geometry:Divide")
+out = {str(chemin)!r}
+if os.path.exists(out):
+    os.remove(out)
+zbc.set_next_filename(out)
+zbc.press("Tool:Export")
+result = {{"exporte": os.path.exists(out), "points": zbc.query_mesh3d(0)[0]}}
+"""
+
+
+def _code_import_peint(chemin: Path, materiau: str) -> str:
+    return f"""
+src = {str(chemin)!r}
+souche = src.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+avant = [zbc.get_tool_path(i) for i in range(zbc.get_tool_count())]
+# Import sur une primitive PARAMÉTRIQUE : ZBrush crée un outil neuf (cf. revolution).
+zbc.press("Tool:Cube3D")
+zbc.set_next_filename(src)
+zbc.press("Tool:Import")
+outils = [zbc.get_tool_path(i) for i in range(zbc.get_tool_count())]
+# Un import du même fichier REMPLACE l'outil de même nom au lieu d'en créer un.
+peints = [t for t in outils if t not in avant] or [t for t in outils if t.endswith(souche)]
+if not peints:
+    raise RuntimeError("Tool:Import n'a créé aucun outil")
+zbc.press("Tool:" + peints[-1])
+zbc.set("Tool:Polypaint:Colorize", 1)
+if zbc.exists("Material:{materiau}"):
+    zbc.press("Material:{materiau}")
+result = {{"peinte": zbc.get_active_tool_path(), "points": zbc.query_mesh3d(0)[0]}}
+"""
+
+
+def _ancetres(noeuds: list[dict]) -> dict[str, list[str]]:
+    parents = {n["name"]: n["parent"] for n in noeuds}
+    chaines: dict[str, list[str]] = {}
+    for n in noeuds:
+        chaine, p = [], n["parent"]
+        while p is not None:
+            chaine.append(p)
+            p = parents[p]
+        chaines[n["name"]] = chaine
+    return chaines
+
+
+def avertissements_squelette(noeuds: list[dict], maximum: int = 8) -> list[str]:
+    """Parties de branches DIFFÉRENTES dont les sphères se chevauchent : la peau les fond.
+
+    Vécu le 2026-12-16 : araignée de Klody, pattes de 1,2 unité aux racines
+    espacées de 0,2 ; la peau a soudé les pattes en 3-4 moignons et Klody a
+    annoncé « 8 pattes articulées ». On ne juge que les ZSpheres à 2 niveaux ou
+    plus sous leur ancêtre commun : des racines de membres qui se touchent au
+    départ du corps sont normales (araignée de référence : 0 avertissement).
+    """
+    anc = _ancetres(noeuds)
+    profond = [(n, set(anc[n["name"]]), anc[n["name"]]) for n in noeuds]
+    sortie: list[str] = []
+    for i, (a, anc_a, chaine_a) in enumerate(profond):
+        for b, anc_b, chaine_b in profond[i + 1:]:
+            if a["name"] in anc_b or b["name"] in anc_a:
+                continue
+            commun = next(p for p in chaine_a if p in anc_b) if anc_a & anc_b else None
+            if commun is None:
+                continue
+            if chaine_a.index(commun) < 1 or chaine_b.index(commun) < 1:
+                continue
+            d = math.dist((a["x"], a["y"], a["z"]), (b["x"], b["y"], b["z"]))
+            if d < a["radius"] + b["radius"]:
+                sortie.append(f"{a['name']} et {b['name']} se chevauchent (écart {d:.2f} < "
+                              f"rayons {a['radius'] + b['radius']:.2f}) : la peau les soude")
+                if len(sortie) >= maximum:
+                    return sortie
+    return sortie
+
+
 def _code_creature(noeuds: list[dict], densite: int, couleur: list[int] | None,
                    materiau: str) -> str:
+    noeuds = [{k: v for k, v in n.items() if k != "couleur"} for n in noeuds]
     return f"""
 noeuds = {noeuds!r}
 w, h = zbc.get("Document:Width"), zbc.get("Document:Height")
@@ -803,6 +1006,8 @@ async def create_creature(
     couleur: list[int] | str | None = None,
     materiau: str = "SkinShade4",
     vue: list[float] | str | None = None,
+    taches: list[dict] | str | None = None,
+    fond: str = "defaut",
 ) -> dict:
     """Crée une créature 3D : squelette de ZSpheres → peau adaptative lisse → couleur → aperçu jugé.
 
@@ -818,22 +1023,42 @@ async def create_creature(
     déployée en z jusqu'à ±2.5. Deux ZSpheres liées doivent être écartées d'au moins
     la somme de leurs rayons, sinon elles fondent en une boule. Côtés symétriques :
     z > 0 à gauche, z < 0 à droite, mêmes x et y.
-    `densite` 3-5 (lissage de la peau). `couleur` [r, g, b]. `vue` [rx, ry, rz] en
-    degrés (défaut 3/4 : [-20, 35, 0]).
+    Membres FINS et LONGS (araignée, insecte, échassier) : pattes 2-3 fois la
+    longueur du corps, rayon 0.04-0.1, genou AU-DESSUS du corps puis pied au sol ;
+    racines espacées autour du corps (angles 35°, 70°, 105°, 145° pour 4 paires).
+    Vécu 2026-12-16 : pattes de 1,2 unité serrées à 0,2 d'écart = 3-4 moignons
+    soudés. `avertissements` nomme les sphères de branches différentes qui se
+    chevauchent (la peau les soude) : écarter puis relancer.
+    `densite` 3-5 (lissage de la peau). `couleur` [r, g, b] : couleur de tout le
+    corps. Couleur PAR PARTIE : clé `couleur` [r, g, b] sur une ZSphere, HÉRITÉE par
+    ses descendants (la poser sur la racine d'une patte colore toute la patte).
+    `taches` : marques rondes `[{"centre": [x, y, z], "rayon": r, "couleur": [r, g, b]}]`
+    (yeux, points, motif sur le dos ; une croix = 5-9 taches alignées qui se
+    recouvrent), peintes par-dessus ; le centre est ramené au point de peau le plus
+    proche (le viser juste au-dessus de la zone suffit). `fond` "blanc" pour l'aperçu (sinon fond de
+    ZBrush). `vue` [rx, ry, rz] en degrés (défaut 3/4 : [-20, 35, 0] ; vue de
+    dessus en 3/4 : [-35, -35, 0]).
 
-    Rend `peau` (outil créé), `points`, et l'aperçu : n'annoncer un succès que si
-    `apercu.status` vaut "ok". Ne touche à aucun outil existant (nouveaux outils).
+    Rend `peau` (outil créé), `points`, `peinte` (outil peint, si couleurs par
+    partie ou taches), et l'aperçu : n'annoncer un succès que si `apercu.status`
+    vaut "ok", et ne décrire que ce que l'aperçu montre. Ne touche à aucun outil
+    existant (nouveaux outils).
     """
     try:
         noeuds = valider_squelette(_liste(squelette, "squelette"))
         rgb = _couleur(couleur)
         angles = _vue(vue)
+        marques = valider_taches(taches)
         if not 1 <= int(densite) <= 6:
             raise ValueError("densite : entre 1 et 6")
         if not re.fullmatch(r"[\w ]{1,40}", materiau):
             raise ValueError("materiau : nom de matériau ZBrush (ex. SkinShade4)")
+        if fond not in ("defaut", "blanc"):
+            raise ValueError('fond : "defaut" ou "blanc"')
     except ValueError as e:
         return {"status": "erreur", "error": str(e)}
+    par_partie = bool(marques) or any("couleur" in n for n in noeuds)
+    alertes = avertissements_squelette(noeuds)
 
     def _faire() -> dict:
         rep = appeler(_code_creature(noeuds, int(densite), rgb, materiau))
@@ -842,10 +1067,39 @@ async def create_creature(
         res = rep["result"]
         if not res.get("peau"):
             return {"status": "erreur", "error": "Make Adaptive Skin n'a créé aucun outil Skin_*", **res}
-        apercu = rendre_apercu(nom, angles if angles is not None else [-20, 35, 0])
+        sortie: dict[str, Any] = {**res}
+        if par_partie:
+            sortie.update(_peindre_par_partie(res["peau"], nom, noeuds, rgb, marques, materiau))
+        apercu = rendre_apercu(nom, angles if angles is not None else [-20, 35, 0],
+                               fond_blanc=fond == "blanc")
         statut = "ok" if apercu.get("status") == "ok" else apercu.get("status", "erreur")
-        return {"status": statut, **res, "apercu": apercu, "klody_note": rep.get("klody_note", "")}
+        if alertes:
+            sortie["avertissements"] = alertes
+        return {"status": statut, **sortie, "apercu": apercu, "klody_note": rep.get("klody_note", "")}
     return await asyncio.to_thread(_faire)
+
+
+def _peindre_par_partie(peau: str, nom: str, noeuds: list[dict], rgb: list[int] | None,
+                        marques: list[dict], materiau: str) -> dict:
+    """Export → couleur par sommet → import. Un échec est NOMMÉ, la peau unie reste."""
+    dossier = dossier_apercus()
+    dossier.mkdir(parents=True, exist_ok=True)
+    brut, peint = dossier / f"{_nom_fichier(nom)}_peau.obj", dossier / f"{_nom_fichier(nom)}_peint.obj"
+    exp = appeler(_code_export_peau(peau, brut))
+    if not exp.get("ok") or not exp["result"].get("exporte"):
+        return {"peinture": f"non faite : export de la peau impossible ({exp.get('error') or 'aucun fichier'})"}
+    try:
+        stats = peindre_obj(brut, peint, noeuds, couleurs_par_noeud(noeuds, rgb), marques)
+    except (ValueError, OSError, ImportError) as e:
+        return {"peinture": f"non faite : {e}"}
+    finally:
+        brut.unlink(missing_ok=True)
+    imp = appeler(_code_import_peint(peint, materiau))
+    peint.unlink(missing_ok=True)
+    if not imp.get("ok"):
+        return {"peinture": f"non faite : import de l'OBJ peint impossible ({imp.get('error')})"}
+    return {"peinte": imp["result"]["peinte"], "points": imp["result"]["points"],
+            "peinture": f"{stats['sommets']} sommets peints par partie, {stats['taches_sommets']} par les taches"}
 
 
 @mcp.tool
@@ -954,18 +1208,22 @@ async def create_revolution(
 
 
 @mcp.tool
-async def render_preview(nom: str = "vue", vue: list[float] | str | None = None, cadrer: bool = True) -> dict:
+async def render_preview(nom: str = "vue", vue: list[float] | str | None = None, cadrer: bool = True,
+                         fond: str = "defaut") -> dict:
     """Rend le canvas en PNG et JUGE l'image (part couverte par l'objet).
 
     `vue` [rx, ry, rz] en degrés ; sans `vue`, garde la rotation actuelle.
-    `cadrer` recentre et met l'objet à l'échelle du document. Statut "vide" =
+    `cadrer` recentre et met l'objet à l'échelle du document. `fond` "blanc" pour
+    un fond blanc uni (le fond gris de ZBrush est remis après). Statut "vide" =
     rien de visible : ne jamais l'annoncer comme un succès.
     """
     try:
         angles = _vue(vue)
+        if fond not in ("defaut", "blanc"):
+            raise ValueError('fond : "defaut" ou "blanc"')
     except ValueError as e:
         return {"status": "erreur", "error": str(e)}
-    return await asyncio.to_thread(rendre_apercu, nom, angles, cadrer)
+    return await asyncio.to_thread(rendre_apercu, nom, angles, cadrer, fond == "blanc")
 
 
 @mcp.tool
