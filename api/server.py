@@ -56,6 +56,7 @@ from agent.long_term_memory import get_long_term_memory
 from agent.memory import ConversationMemory
 from agent.memory_extractor import etat_extraction, extract_and_save
 from agent.orchestrator import Orchestrator
+from agent.router import RouteCache
 from agent.texte_vocal import sans_markdown
 from tools.skills import delete_skill, load_skills
 from tools.vision import _IMAGE_EXTS  # whitelist exts partagée avec analyser_image (source unique)
@@ -788,6 +789,9 @@ async def websocket_endpoint(ws: WebSocket):
     # routeur bascule brain↔coder selon la tâche). Une valeur = pin sticky : le
     # routeur ne l'écrase plus. La valeur sentinelle "auto" côté UI dépingle.
     pinned_model: str | None = None
+    route_cache = RouteCache()
+    prepared = False
+    next_hint = 0.0
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
     # Approbations en attente : id → (threading.Event, {"approved": bool}).
@@ -910,6 +914,8 @@ async def websocket_endpoint(ws: WebSocket):
                 )
 
                 orch.manual_collaboration = run_model == experts.COLLAB
+                if pinned_model is None and experts.enabled() and not image_paths and not audio_paths:
+                    orch.route_cache = route_cache
 
                 # Liaison explicite des variables de boucle (orch/user_text/memory)
                 # comme arguments par défaut : chaque thread capture les valeurs de
@@ -1090,7 +1096,17 @@ async def websocket_endpoint(ws: WebSocket):
                 _metrics.chat_duration_seconds.observe(_time.monotonic() - _chat_t0)
                 await send_status()
 
+            elif msg["type"] == "prepare_collaboration":
+                # L'indice ne doit jamais modifier le choix du modèle ou la conversation.
+                if (len(msg) == 1 and not prepared and pinned_model is None and experts.enabled()
+                        and time.monotonic() >= next_hint
+                        and not any(m["role"] != "system" for m in memory.messages)):
+                    prepared = True
+                    next_hint = time.monotonic() + 60
+                    loop.run_in_executor(None, experts.warm_collaboration)
+
             elif msg["type"] == "model_change":
+                route_cache = RouteCache()
                 # "auto" (sentinelle) = revenir au routage auto (dépingle). Toute
                 # autre valeur = pin sticky : le routeur ne l'écrasera plus.
                 choice = msg.get("model") or "auto"
@@ -1100,6 +1116,8 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({"type": "model_changed", "model": pinned_model or "auto"})
 
             elif msg["type"] == "session_new":
+                prepared = False
+                route_cache = RouteCache()
                 journal_client.emit(kind="session", name="end", session_id=memory.session_id)
                 memory = ConversationMemory()
                 journal_client.emit(kind="session", name="start", session_id=memory.session_id)
@@ -1115,6 +1133,8 @@ async def websocket_endpoint(ws: WebSocket):
                 if f and f.exists():
                     journal_client.emit(kind="session", name="end", session_id=memory.session_id)
                     memory = ConversationMemory.load_from_file(f)
+                    prepared = True
+                    route_cache = RouteCache()
                     journal_client.emit(kind="session", name="start",
                                         session_id=memory.session_id, meta={"resumed": True})
                     await ws.send_json({

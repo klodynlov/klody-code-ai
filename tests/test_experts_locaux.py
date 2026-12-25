@@ -307,9 +307,9 @@ def test_prechauffage_local_seulement_au_repos(monkeypatch):
     post.assert_not_called()
     experts.warm_collaboration()
     post.assert_called_once()
-    assert post.call_args.args == ("http://127.0.0.1:8090/v1/chat/completions",)
+    assert post.call_args.args == ("http://127.0.0.1:8090/admin/prepare-collaboration",)
     params = post.call_args.kwargs
-    assert params["json"]["model"] == "qwen4" and params["json"]["max_tokens"] == 1
+    assert "json" not in params and "data" not in params
     assert params["headers"]["X-Klody-Source"] == "system"
     assert not params["trust_env"]
     get.reset_mock()
@@ -336,3 +336,36 @@ def test_cas_non_bref_ou_code_relecture_approfondie():
     orch.llm.stream_chat.return_value = ("avis", None)
     review_answer(orch, q)
     assert orch.llm.stream_chat.call_args.kwargs["enable_thinking"] is True
+
+
+def test_cache_routage_limites_et_isolation(monkeypatch):
+    from agent import router
+
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(router, "time", SimpleNamespace(monotonic=clock))
+    cache = router.RouteCache()
+    obj = router.Router.__new__(router.Router)
+    obj.model = "brain"
+    obj.cache = cache
+    obj._derniere_erreur = ""
+    answer = '{"difficulty":"hard","task_type":"explain","reasoning":"privé"}'
+    obj._call_llm = Mock(side_effect=[None, answer, answer, answer])
+    assert obj.classify("privé").reasoning.startswith("[fallback")
+    assert not cache.entries
+    first = obj.classify("privé")
+    assert first.difficulty == "hard"
+    first.difficulty = "easy"
+    again = obj.classify("privé")
+    assert again.difficulty == "hard" and not again.raw_response
+    assert "privé" not in repr(cache.entries) + again.reasoning
+    assert obj._call_llm.call_count == 2
+    assert not router.RouteCache().get("brain", "privé")
+    assert not cache.get("brain", "privé ")
+    obj.model = "coder"
+    obj.classify("privé")
+    clock.return_value = 400
+    obj.classify("privé")
+    assert obj._call_llm.call_count == 4
+    for i in range(10):
+        cache.put("brain", str(i), again)
+    assert len(cache.entries) == 8 and cache.get("brain", "0") is None
