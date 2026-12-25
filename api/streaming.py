@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
 import config
+from agent import experts
 from agent.cache_prefixe import journaliser_cache, tokens_en_cache
 from agent.erreurs_llm import (
+    _est_503_ram,
     attente_reessai_503,
     est_503,
     message_reessai_503,
@@ -30,6 +33,25 @@ logger = logging.getLogger(__name__)
 
 class StopGeneration(Exception):
     pass
+
+
+def _wait_review_retry(delay: float, stop_flag: list[bool] | None) -> None:
+    """Raccourcir la pause si le moteur bloquant vient de terminer sa requête."""
+    deadline = time.monotonic() + delay
+    blocked: bool | None = None
+    while True:
+        if stop_flag and stop_flag[0]:
+            raise StopGeneration()
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        if blocked is not False and left > 0.25:
+            busy = experts.review_blocked()
+            if blocked and busy is False:
+                return
+            # Sans blocage observé, conserver le délai si la RAM manque durablement.
+            blocked = busy is True
+        time.sleep(max(0, min(0.5, deadline - time.monotonic())))
 
 
 def make_stream_api(
@@ -64,8 +86,7 @@ def make_stream_api(
         (Three.js avec scène complète peut faire 3-5KB, donc ~1500-2000 tokens
         rien que pour le content de write_file). Avant : MLX coupait à ~500 tokens.
         """
-        import time as _t
-        t0 = _t.perf_counter()
+        t0 = time.perf_counter()
         # Alias réellement servi : le modèle de session, ou le repli posé par la
         # branche 503 plus bas pour CET appel — `orch.llm.model` n'est pas touché.
         modele = _modele_repli or orch.llm.model
@@ -82,6 +103,14 @@ def make_stream_api(
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # Indice local sans contenu. Seul Core décide si la préparation tient en RAM.
+        review_planned = (
+            modele == "qwen4" and not silent and not tools and experts.enabled()
+            and (getattr(orch, "auto_collaboration", False) is True
+                 or getattr(orch, "manual_collaboration", False) is True)
+        )
+        if review_planned:
+            params["extra_headers"] = {"X-Klody-Review": "nano"}
         extra_body: dict = {}
         if config.LLM_REPETITION_PENALTY > 1.0:
             extra_body["repetition_penalty"] = config.LLM_REPETITION_PENALTY
@@ -90,6 +119,17 @@ def make_stream_api(
             if thinking_budget is not None and config.THINKING_BUDGET_FORWARD:
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
+        experts.adapt(modele, enable_thinking, extra_body)
+        summary = getattr(orch, "capacity_summary", "")
+        if review_planned and isinstance(summary, str) and summary:
+            # Calcul déjà effectué. Le template Qwen exige des réglages cohérents.
+            extra_body["chat_template_kwargs"] = {"enable_thinking": False, "reasoning_effort": "off"}
+            params["temperature"] = 0.0
+        if (modele == "nano" and silent and not tools and not enable_thinking
+                and getattr(orch, "brief_case", False) is True and experts.enabled()
+                and config.THINKING_BUDGET_FORWARD and thinking_budget is not None):
+            # oMLX attend ce paramètre à la racine, en dehors du template Jinja.
+            extra_body["thinking_budget"] = thinking_budget
         if extra_body:
             params["extra_body"] = extra_body
         if tools:
@@ -207,7 +247,10 @@ def make_stream_api(
                     # `reasoning` : la seule surface texte que l'UI rend PENDANT
                     # l'attente (filigrane du CoT) ; `thinking` est déjà posé.
                     _put({"type": "reasoning", "content": f"⚠ {statut_txt}\n"})
-                _t.sleep(attente)
+                if silent and modele == "nano" and experts.enabled() and _est_503_ram(e):
+                    _wait_review_retry(attente, stop_flag)
+                else:
+                    time.sleep(attente)
                 return stream_api(
                     messages, tools=tools, token_callback=token_callback,
                     temperature=temperature, silent=silent, tool_choice=tool_choice,
@@ -251,7 +294,7 @@ def make_stream_api(
         # ce chiffre, un prompt système qui change d'un octet à chaque message
         # recalcule tous les schémas d'outils depuis le token 0 sans que rien ne
         # le dise — mesuré le 2026-09-27 : 11,2 s contre 0,55 s en cache.
-        journaliser_cache(usage, modele, _t.perf_counter() - t0)
+        journaliser_cache(usage, modele, time.perf_counter() - t0)
 
         tool_calls = list(raw_tool_calls.values()) if raw_tool_calls else None
 
@@ -270,7 +313,7 @@ def make_stream_api(
 
         if full_content and not silent:
             _put({"type": "stream_end"})
-            elapsed = round(_t.perf_counter() - t0, 2)
+            elapsed = round(time.perf_counter() - t0, 2)
             if usage is not None:
                 completion_toks = getattr(usage, "completion_tokens", 0) or 0
                 prompt_toks = getattr(usage, "prompt_tokens", 0) or 0

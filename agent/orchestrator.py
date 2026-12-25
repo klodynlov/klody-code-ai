@@ -140,9 +140,10 @@ from tools.validateur import valider_fichier as vf_valider_fichier
 from tools.vision import analyser_image as vn_analyser_image
 from tools.voice import speak as vc_speak
 
-from agent import journal_client, preview_errors, semantic_memory
+from agent import experts, journal_client, preview_errors, semantic_memory
 from agent.arguments_outils import arguments_dict, arguments_json
 from agent.llm import LLMClient
+from agent.logistique import capacity_case
 from agent.long_term_memory import (
     get_long_term_memory,
     invalider_section_de_session,
@@ -212,9 +213,10 @@ from agent.orchestrateur.routage import (
     _TYPES_ACTIONNABLES,
     _skill_is_interactive,
 )
+from agent.plan_horaire import HourlyPlan
 from agent.profiler import get_profiler
-from agent.prompts import compose_system_prompt
-from agent.router import TYPES_QUI_ECRIVENT
+from agent.prompts import compose_system_prompt, load_prompt_file
+from agent.router import TYPES_QUI_ECRIVENT, RouteCache, short_answer_limit, standalone_analysis
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +233,15 @@ _FICHIER_PRODUIT_TOOLS = _PRODUCING_TOOLS - {"run_in_sandbox"}
 
 
 class Orchestrator(GardesMixin):
+    # Seul le chat WebSocket sait lancer puis enregistrer une deuxième passe.
+    allow_review: bool = False
+    manual_collaboration: bool = False
+    standalone_case: bool = False
+    brief_case: bool = False
+    capacity_summary: str = ""
+    hourly_plan: HourlyPlan | None = None
+    auto_collaboration: bool = False
+
     # État du garde « décisions du projet jamais ouvertes », remis à neuf par
     # run() (cf. _should_force_doc_read). Annoté ici plutôt qu'au premier
     # assignement : l'inventaire vaut `None` tant qu'il n'a pas été balayé, ce que
@@ -287,6 +298,7 @@ class Orchestrator(GardesMixin):
         self._sandbox_timeout = SANDBOX_TIMEOUT
         # Router adaptatif — classifie chaque prompt avant la boucle ReAct.
         self._router_enabled = ROUTER_ENABLED
+        self.route_cache: RouteCache | None = None
         self._router = None  # lazy
         self.last_routing = None  # dernière décision, pour debug et étapes futures
         # Modèle ÉPINGLÉ par un choix manuel explicite dans le sélecteur de l'UI.
@@ -383,6 +395,7 @@ class Orchestrator(GardesMixin):
         if self._router is None:
             from agent.router import Router
             self._router = Router()
+            self._router.cache = getattr(self, "route_cache", None)
         return self._router
 
     def _route_model(self, task_type: str, *, force_generalist: bool = False) -> None:
@@ -408,10 +421,29 @@ class Orchestrator(GardesMixin):
         comme en routage auto) pour un comportement identique quel que soit le
         chemin d'accès au coder.
         """
+        self.auto_collaboration = False
         self._code_model_active = False
+        self.llm.auto_expert = False
         if self._pinned_model:
-            self._code_model_active = bool(CODE_MODEL) and self._pinned_model == CODE_MODEL
+            self._code_model_active = (
+                (bool(CODE_MODEL) and self._pinned_model == CODE_MODEL)
+                or (experts.enabled() and self._pinned_model == "muse" and not force_generalist)
+            )
             return
+        if experts.enabled() and self.llm.model in (LLM_MODEL, CODE_MODEL, *experts.LABELS):
+            code = task_type in _CODE_TASK_TYPES
+            difficulty = getattr(self.last_routing, "difficulty", "")
+            chosen = None if force_generalist else experts.automatic(
+                code, difficulty, allow_review=self.allow_review,
+            )
+            if chosen:
+                self.llm.switch_to(experts.selection(chosen), LLM_BASE_URL, LLM_API_KEY)
+                self.auto_collaboration = chosen == experts.COLLAB
+                self.llm.auto_expert = True
+                self._code_model_active = chosen == "muse"
+                return
+            if self.llm.model in experts.LABELS:
+                self.llm.switch_to(LLM_MODEL, LLM_BASE_URL, LLM_API_KEY)
         if not CODE_MODEL:
             return
         if self.llm.model not in (LLM_MODEL, CODE_MODEL):
@@ -696,6 +728,45 @@ class Orchestrator(GardesMixin):
         # dans les DEUX modes — y compris coder-slim, car les tâches de code (donc
         # le besoin de savoir QUELS fichiers toucher) y sont justement routées.
         progressive = getattr(self, "_context_routing_enabled", False) is True
+        if getattr(self, "standalone_case", False) is True and query:
+            # L'énoncé est autonome. Conserver la base locale et toute la conversation,
+            # sans recherche dans le dépôt, schémas MCP ni consignes d'exécution.
+            self._active_tools = []
+            self._injected_skill_slugs = []
+            limit = short_answer_limit(query)
+            self.brief_case = limit is not None
+            self._contexte_tour = (
+                "\n\n[Format de la collaboration] Le relecteur complétera la réponse. "
+                f"Rédige ta partie en {limit - 2} phrases courtes de 25 mots environ, "
+                "sans titre ni liste. "
+                "Chiffre le minimum nécessaire pour respecter toutes les contraintes. "
+                "Explique le risque et les dépendances éventuelles sans les inventer. "
+                "Propose une solution et un test mesurable hors production."
+            ) if limit else ""
+            case = capacity_case(query)
+            self.hourly_plan = case if isinstance(case, HourlyPlan) else None
+            self.capacity_summary = case.summary() if case and (limit or self.hourly_plan) else ""
+            if self.hourly_plan:
+                self.brief_case = True
+                self._contexte_tour = ""
+            elif limit and self.capacity_summary:
+                self._contexte_tour = (
+                    f"\n\n[Bilan horaire calculé] {self.capacity_summary} "
+                    f"Résume en {limit - 2} phrases de 25 mots sans titre. Compare les capacités "
+                    "avec et sans renfort, justifie le coût minimal, donne le risque et le test "
+                    "indiqué. Garde strictement le flux annoncé, aucun autre scénario."
+                )
+            self.memory.ancrer_contexte_tour(self._contexte_tour)
+            prompt = load_prompt_file("base.md") + (
+                "\nÉtude de cas sans outil. Distingue faits et hypothèses. "
+                "Justifie les chiffres. Ne suppose pas de données absentes."
+            )
+            system = {"role": "system", "content": prompt, "timestamp": None}
+            if self.memory.messages and self.memory.messages[0].get("role") == "system":
+                self.memory.messages[0] = system
+            else:
+                self.memory.messages.insert(0, system)
+            return
         if progressive:
             query = self._prepare_context(query)
         # External-app tasks do not need the source tree of Klody itself.
@@ -2108,6 +2179,11 @@ class Orchestrator(GardesMixin):
         message suivant partait avec `tool_choice="required"` dès l'itération 1
         et quatre gardes désactivés (audit du 2026-09-27, reproduit).
         """
+        self.auto_collaboration = False
+        self.standalone_case = False
+        self.brief_case = False
+        self.capacity_summary = ""
+        self.hourly_plan = None
         try:
             self._run_tour(user_input)
         finally:
@@ -2208,15 +2284,19 @@ class Orchestrator(GardesMixin):
                     self.last_routing is not None
                     and _is_continuation(user_input)
                 )
+                direct = None
+                if (not is_continuation and (self.allow_review or self.manual_collaboration)
+                        and experts.enabled() and not getattr(self.memory, "plan", None)
+                        and not any(m["role"] in ("assistant", "tool") for m in self.memory.messages)):
+                    direct = standalone_analysis(user_input)
                 if is_continuation:
                     decision = self.last_routing
                     logger.info("Router : continuation détectée → réutilise %s/%s",
                                 decision.difficulty, decision.task_type)
                 else:
-                    decision = self.router.classify(user_input)
+                    decision = direct or self.router.classify(user_input)
                     self.last_routing = decision
                 max_iter = min(decision.max_iterations, MAX_ITERATIONS)
-                self._display_routing(decision, max_iter)
                 task_type_for_prompt = decision.task_type
                 # Skill interactif (QCM) : actif dès que le skill how-to routé #1
                 # est interactif, QUEL QUE SOIT le task_type. Une demande de
@@ -2239,6 +2319,12 @@ class Orchestrator(GardesMixin):
                     decision.task_type,
                     force_generalist=self._interactive_skill_active,
                 )
+                self.standalone_case = (
+                    direct is not None and not self._interactive_skill_active
+                    and (self.auto_collaboration or self.manual_collaboration)
+                    and self.llm.model == "qwen4"
+                )
+                self._display_routing(decision, max_iter)
                 self._max_tokens = MAX_TOKENS_PAR_TYPE.get(
                     decision.task_type, MAX_TOKENS_DEFAULT,
                 )
@@ -2340,6 +2426,9 @@ class Orchestrator(GardesMixin):
                 )
 
             messages = self.memory.get_messages_for_api()
+            if self.hourly_plan and iteration == 0 and messages and messages[-1]["role"] == "user":
+                # L’énoncé intégral reste en mémoire et part à Nano pour la vérification.
+                messages = [*messages[:-1], {"role": "user", "content": self.hourly_plan.briefing()}]
 
             # Best-of-N (Roadmap v2 #7) : 1ère itération des tâches hard, où la
             # stratégie initiale est critique. Désactivé quand le coder dédié
@@ -2417,6 +2506,8 @@ class Orchestrator(GardesMixin):
                     )
                     break
 
+            if getattr(self, "standalone_case", False) is True and tool_calls:
+                raise ValueError("Appel d’outil inattendu pendant une analyse sans outil")
             if tool_calls:
                 self.memory.add_tool_call_message([
                     {

@@ -719,3 +719,222 @@ class TestApercuBlenderDansLeChat:
         assert reponse.status_code == 200
         assert reponse.headers["content-type"] == "image/png"
         assert reponse.content == image.read_bytes()
+
+
+def test_collaboration_auto_puis_question_simple_et_pin(chat_client, monkeypatch):
+    from unittest.mock import Mock
+
+    import httpx
+    from agent import experts, orchestrator
+    from agent.router import RoutingDecision
+
+    monkeypatch.setattr("config.LOCAL_EXPERTS", True)
+    monkeypatch.setattr("config.BACKEND", "mlx")
+    monkeypatch.setattr("config.LLM_BASE_URL", "http://127.0.0.1:8090/v1")
+    monkeypatch.setattr(orchestrator, "ROUTER_ENABLED", True)
+    monkeypatch.setattr(orchestrator.Orchestrator, "_detect_interactive_skill", lambda *_: False)
+    router = Mock()
+    router.classify.side_effect = [
+        RoutingDecision(level, "explain", 6, False, False, "analyse")
+        for level in ("hard", "easy", "hard", "easy")
+    ]
+    monkeypatch.setattr(orchestrator.Orchestrator, "router", property(lambda _: router))
+    gateway = Mock()
+    gateway.json.return_value = {"data": [
+        {"owned_by": "klody-core", "id": key} for key in ("qwen4", "nano", "muse")
+    ]}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=gateway))
+    models = []
+
+    def stream(self, **params):
+        if not params.get("stream"):
+            return _Completion("")
+        model = params["model"]
+        models.append(model)
+        return iter(_text_turn("Avis" if model == "nano" else "Résultat"))
+
+    monkeypatch.setattr(_Completions, "create", stream)
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        for pin, expected, auto_review in [
+            (None, ["qwen4", "nano"], True),
+            (None, ["qwen4"], False),
+            (experts.LABELS["qwen4"], ["qwen4"], False),
+            (experts.COLLAB, ["qwen4", "nano"], False),
+        ]:
+            models.clear()
+            if pin:
+                ws.send_json({"type": "model_change", "model": pin})
+                _drain_until(ws, "model_changed")
+            ws.send_json({"type": "chat", "content": "Explique le résultat de ce calcul."})
+            events = _drain_until(ws, "done")
+            assert models == expected
+            decision = next(e["decision"] for e in events if e["type"] == "router_decision")
+            assert (experts.COLLAB in decision["reasoning"]) == auto_review
+            notes = [e for e in events if e["type"] == "assistant"
+                     and "Vérification par Mistral" in e["content"]]
+            assert len(notes) == int("nano" in expected)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("logistique", [None, "simple", "phases"])
+def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique):
+    monkeypatch.setattr("config.THINKING_BUDGET_FORWARD", True)
+    from unittest.mock import Mock
+
+    import httpx
+    from agent import experts, orchestrator
+    from agent.router import RoutingDecision
+
+    monkeypatch.setattr("config.LOCAL_EXPERTS", True)
+    monkeypatch.setattr("config.BACKEND", "mlx")
+    monkeypatch.setattr("config.LLM_BASE_URL", "http://127.0.0.1:8090/v1")
+    monkeypatch.setattr(orchestrator, "ROUTER_ENABLED", True)
+    monkeypatch.setattr(orchestrator.Orchestrator, "_detect_interactive_skill", lambda *_: False)
+    router = Mock()
+    router.classify.return_value = RoutingDecision("hard", "explain", 25, True, True, "analyse")
+    monkeypatch.setattr(orchestrator.Orchestrator, "router", property(lambda _: router))
+    gateway = Mock()
+    gateway.json.return_value = {"data": [
+        {"owned_by": "klody-core", "id": key} for key in ("qwen4", "nano")
+    ]}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=gateway))
+    calls = []
+
+    def stream(self, **params):
+        if not params.get("stream"):
+            return _Completion("")
+        calls.append(params)
+        return iter(_text_turn("Avis" if params["model"] == "nano" else "Résultat"))
+
+    monkeypatch.setattr(_Completions, "create", stream)
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        if manual:
+            ws.send_json({"type": "model_change", "model": experts.COLLAB})
+            _drain_until(ws, "model_changed")
+        q = ("Sans outil, compare les risques, le coût et le plan de validation. "
+             "Cas fictif de deux entrepôts, en 4 phrases maximum.")
+        if logistique == "phases":
+            q = ("Sans outil, analyse ce cas fictif. Trois quais traitent chacun 80 colis/h. "
+                 "Le flux est de 210 colis/h. Un quai tombe en panne pendant 4 h. "
+                 "File initiale de 40 colis. Chaque renfort traite 50 colis/h et coûte 35 €/h. "
+                 "Les renforts sont disponibles après 1 h. Maximum 2 renforts par heure. "
+                 "Objectif : file nulle à la fin des 4 h. Évalue la capacité, les risques "
+                 "et le coût minimal, propose un plan de validation chiffré.")
+        elif logistique:
+            q = ("Sans outil, analyse ce cas fictif. Trois lignes traitent chacune 80 palettes/h. "
+                 "La demande est de 210 palettes/h. Une ligne est en panne pendant 3 h. "
+                 "Un renfort de 50 palettes/h coûte 32 €/h. En 5 phrases maximum, évalue "
+                 "les risques, la capacité et le coût et propose un plan de validation.")
+        ws.send_json({"type": "chat", "content": q})
+        events = _drain_until(ws, "done")
+        router.classify.assert_not_called()
+        assert [c["model"] for c in calls] == ["qwen4", "nano"]
+        assert all(not c.get("tools") for c in calls)
+        assert calls[0]["extra_headers"] == {"X-Klody-Review": "nano"}
+        assert "extra_headers" not in calls[1]
+        prompt = calls[0]["messages"][-1]["content"]
+        options = calls[0]["extra_body"]["chat_template_kwargs"]
+        if logistique:
+            if logistique == "phases":
+                assert "volume de colis" in prompt and "175 €" not in prompt
+            else:
+                assert prompt.startswith(q + "\n\n[Bilan horaire calculé]") and "96 €" in prompt
+            assert options == {"enable_thinking": False, "reasoning_effort": "off"}
+            assert calls[0]["temperature"] == 0.0
+            cost = "175 €" if logistique == "phases" else "96 €"
+            assert cost in calls[1]["messages"][0]["content"]
+            tables = [e["content"] for e in events if e["type"] == "assistant"
+                      and "| H1 |" in e.get("content", "")]
+            assert len(tables) == int(logistique == "phases")
+            if tables:
+                assert "| H4 | 210 | 160 | 1 | 210 | 210 | 0 | 240 |" in tables[0]
+        else:
+            assert prompt.startswith(q + "\n\n[Format de la collaboration]")
+            assert options["reasoning_effort"] == "low"
+        assert json.loads(calls[1]["messages"][-1]["content"]) == {
+            "question": q, "réponse": "Résultat",
+        }
+        assert "thinking_budget" not in calls[0].get("extra_body", {})
+        assert calls[1]["extra_body"]["chat_template_kwargs"] == {"reasoning_effort": "low"}
+        assert calls[1]["extra_body"]["thinking_budget"] == 896
+        assert calls[1]["temperature"] == 0.0
+        assert calls[1]["max_tokens"] == 8192
+        assert any("Vérification par Mistral" in e.get("content", "") for e in events)
+        calls.clear()
+        q2 = "Analyse les dépendances de mon projet et justifie chaque point."
+        ws.send_json({"type": "chat", "content": q2})
+        _drain_until(ws, "done")
+        router.classify.assert_called_once_with(q2)
+        assert calls[0]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "low"
+        assert "96 €" not in calls[1]["messages"][0]["content"]
+        assert "175 €" not in calls[1]["messages"][0]["content"]
+        assert not any("| H1 |" in m["content"] for m in calls[1]["messages"][:1])
+        assert calls[0]["tools"]
+        assert any("Vérification par Mistral" in m["content"] for m in calls[0]["messages"])
+        assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "high"
+        assert "thinking_budget" not in calls[1]["extra_body"]
+
+
+def test_indice_auto_unique_sans_brouillon(chat_client, monkeypatch):
+    from threading import Event
+    from unittest.mock import Mock
+
+    from agent import experts
+
+    started = Event()
+    warm = Mock(side_effect=started.set)
+    monkeypatch.setattr(experts, "warm_collaboration", warm)
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    hint = {"type": "prepare_collaboration"}
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        ws.send_json({**hint, "content": "ignoré"})
+        ws.send_json({"type": "model_change", "model": "qwen4"})
+        _drain_until(ws, "model_changed")
+        ws.send_json(hint)
+        ws.send_json({"type": "model_change", "model": "auto"})
+        _drain_until(ws, "model_changed")
+        warm.assert_not_called()
+        ws.send_json(hint)
+        assert started.wait(2)
+        ws.send_json(hint)
+        ws.send_json({"type": "session_new"})
+        assert _drain_until(ws, "session_init")[-1]["model"] == "auto"
+        ws.send_json(hint)
+        ws.send_json({"type": "ping"})
+        _drain_until(ws, "pong")
+    warm.assert_called_once_with()
+
+
+def test_routage_reutilise_mais_generation_neuve(chat_client, monkeypatch):
+    from unittest.mock import Mock
+
+    from agent import experts, orchestrator, router
+
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    monkeypatch.setattr(experts, "automatic", lambda *a, **k: "qwen4")
+    monkeypatch.setattr(orchestrator, "ROUTER_ENABLED", True)
+    monkeypatch.setattr(orchestrator.Orchestrator, "_detect_interactive_skill", lambda *_: False)
+    classify = Mock(return_value='{"difficulty":"easy","task_type":"explain","reasoning":"ok"}')
+    monkeypatch.setattr(router.Router, "_call_llm", classify)
+    turns = []
+
+    def stream(self, **params):
+        if not params.get("stream"):
+            return _Completion("")
+        turns.append(1)
+        return iter(_text_turn("Réponse " + str(len(turns))))
+
+    monkeypatch.setattr(_Completions, "create", stream)
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        for i in range(3):
+            if i == 2:
+                ws.send_json({"type": "session_new"})
+                _drain_until(ws, "session_init")
+            ws.send_json({"type": "chat", "content": "Explique le résultat de ce calcul."})
+            _drain_until(ws, "done")
+            assert classify.call_count == (2 if i == 2 else 1)
+            assert len(turns) == i + 1

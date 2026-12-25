@@ -14,9 +14,11 @@ retry borné (réinjection d'un message de correction) AVANT le fallback safe �
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import asdict, dataclass
 from typing import Literal
 
@@ -27,6 +29,8 @@ from pydantic import BaseModel, ValidationError
 from tools.context_selection import SERVER_ALIASES, matches, normalize
 
 from agent.erreurs_llm import resume_exception
+from agent.logistique import capacity_case
+from agent.plan_horaire import HourlyPlan
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +177,69 @@ def _decide_strategy(difficulty: Difficulty, task_type: TaskType) -> dict:
     }
 
 
+def short_answer_limit(prompt: str) -> int | None:
+    text = normalize(prompt)
+    number = re.search(r"\b([4-8]) (?:phrases|sentences)\b", text)
+    if number:
+        return int(number[1])
+    if re.search(r"\b(?:en bref|briefly|brievement|reponse courte|en quelques phrases)\b", text):
+        return 5
+    return None
+
+
+def standalone_analysis(prompt: str) -> RoutingDecision | None:
+    """Cas d'étude autonome et multi-critères. En cas de doute, garder le routeur."""
+    if len(prompt) > 1600:
+        return None
+    text = " ".join(normalize(prompt.replace("’", "'")).split())
+    # Ne pas confondre « sans outil externe » avec un refus de tous les outils.
+    if not re.search(
+        r"(?:^|[.,;!?] )(?:sans (?:(?:appeler|utiliser) (?:d'|les )?|aucun )?"
+        r"outils?|without (?:using )?(?:any )?tools?)(?=[.,;:!?]|$)", text,
+    ) and not re.match(
+        r"^sans [^.!?;]{1,80} ni (?:appeler|utiliser) d'outils?(?=[.,;:!?]|$)", text,
+    ):
+        return None
+    # Le plan validé fournit déjà toutes les contraintes de calcul. Maintenir
+    # la demande explicite sans outil, même pour les données d'un site réel.
+    if ("renfort" in text and re.search(r"\b(?:analyse|evalue|calcule|donne|compare)\b", text)
+            and isinstance(capacity_case(prompt), HourlyPlan)):
+        return RoutingDecision(
+            difficulty="hard", task_type="explain",
+            reasoning="Plan de charge horaire sans outil, vérification chiffrée",
+            **_decide_strategy("hard", "explain"),
+        )
+    if not re.search(
+        r"\b(?:cas (?:fictif|hypothetique|theorique)|scenario (?:fictif|hypothetique)"
+        r"|exercice theorique|hypothetical (?:scenario|case)|fictional scenario"
+        r"|(?:uniquement|seulement) (?:sur |a partir de )?(?:ces|les) donnees)\b", text,
+    ):
+        return None
+    if not re.search(r"\b(?:analyse[rz]?|compare[rz]?|evalue[rz]?|analyze|evaluate)\b", text):
+        return None
+    if matches(text, (
+        "code", "script", "python", "sql", "fichier joint", "piece jointe", "depot",
+        "mon projet", "notre projet", "medical", "juridique", "securite", "investissement",
+        "questionnaire", "qcm", "demontre", "preuve", "proof", "security",
+    )) or "```" in prompt:
+        return None
+    criteria = (
+        ("risque", "risques", "risk", "risks", "panne", "failure"),
+        ("cout", "couts", "budget", "cost", "capacite", "capacity", "dimensionnement"),
+        ("contraintes", "dependances", "constraints", "dependencies"),
+        ("strategie", "plan", "architecture", "strategy", "solution"),
+        ("validation", "tests", "verification", "monitoring"),
+    )
+    if sum(matches(text, group) for group in criteria) < 3:
+        return None
+    return RoutingDecision(
+        difficulty="hard", task_type="explain",
+        reasoning=("Étude de cas sans outil, vérification concise" if short_answer_limit(prompt)
+                   else "Étude de cas sans outil, vérification approfondie"),
+        **_decide_strategy("hard", "explain"),
+    )
+
+
 # --- Prompts du Router ------------------------------------------------------ #
 
 _ROUTER_SYSTEM = """\
@@ -275,10 +342,42 @@ _CORRECTION_PROMPT = (
 )
 
 
+class RouteCache:
+    """Huit classifications validées par session, sans texte ni réponse du modèle."""
+
+    def __init__(self) -> None:
+        self.entries: dict[bytes, tuple[float, Difficulty, TaskType]] = {}
+
+    @staticmethod
+    def key(model: str, prompt: str) -> bytes:
+        return hashlib.sha256(json.dumps([model, prompt]).encode()).digest()
+
+    def get(self, model: str, prompt: str) -> RoutingDecision | None:
+        key = self.key(model, prompt)
+        entry = self.entries.get(key)
+        if entry is None:
+            return None
+        expiry, difficulty, task = entry
+        if time.monotonic() >= expiry:
+            del self.entries[key]
+            return None
+        return RoutingDecision(
+            difficulty=difficulty, task_type=task, reasoning="Classification réutilisée dans cette session",
+            **_decide_strategy(difficulty, task),
+        )
+
+    def put(self, model: str, prompt: str, decision: RoutingDecision) -> None:
+        key = self.key(model, prompt)
+        if len(self.entries) >= 8 and key not in self.entries:
+            del self.entries[next(iter(self.entries))]
+        self.entries[key] = (time.monotonic() + 300, decision.difficulty, decision.task_type)
+
+
 class Router:
     """Router LLM léger qui classifie une demande coding."""
 
     def __init__(self, model: str | None = None):
+        self.cache: RouteCache | None = None
         self.model = model or LLM_MODEL
         # Résumé de la dernière erreur de transport (« HTTP 503 »…), pour que le
         # fallback en nomme la cause. Vide après un appel réussi.
@@ -312,6 +411,11 @@ class Router:
         Une erreur de TRANSPORT (réseau/timeout) court-circuite le retry → fallback
         direct (réessayer le parse serait inutile).
         """
+        cache = getattr(self, "cache", None)
+        if cache is not None:
+            cached = cache.get(self.model, user_prompt)
+            if cached is not None:
+                return cached
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": _ROUTER_SYSTEM},
             {"role": "user", "content": user_prompt},
@@ -330,6 +434,8 @@ class Router:
             last_raw = raw
             decision = self._parse_response(raw, user_prompt)
             if decision is not None:
+                if cache is not None:
+                    cache.put(self.model, user_prompt, decision)
                 return decision
             if attempt < _ROUTER_MAX_RETRIES:
                 logger.warning(

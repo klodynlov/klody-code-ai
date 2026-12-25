@@ -26,6 +26,8 @@ from typing import Any
 import config
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
+from agent import experts
+
 __all__ = [
     "attente_reessai_503",
     "detail_http",
@@ -111,6 +113,9 @@ def modele_repli_503(exc: BaseException, llm: Any = None) -> str | None:
     if backend != "mlx":
         return None
     modele = str(getattr(llm, "model", None) or config.LLM_MODEL)
+    if (getattr(llm, "auto_expert", False) is True and experts.enabled()
+            and modele in experts.LABELS and modele != config.LLM_MODEL):
+        return config.LLM_MODEL
     repli = str(config.CODE_MODEL or "")
     if not repli or repli == modele or modele != config.LLM_MODEL:
         return None
