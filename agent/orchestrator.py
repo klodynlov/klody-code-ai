@@ -722,7 +722,7 @@ class Orchestrator(GardesMixin):
         # dans les DEUX modes — y compris coder-slim, car les tâches de code (donc
         # le besoin de savoir QUELS fichiers toucher) y sont justement routées.
         progressive = getattr(self, "_context_routing_enabled", False) is True
-        if self.standalone_case and query:
+        if getattr(self, "standalone_case", False) is True and query:
             # L'énoncé est autonome. Conserver la base locale et toute la conversation,
             # sans recherche dans le dépôt, schémas MCP ni consignes d'exécution.
             self._active_tools = []
@@ -2482,7 +2482,7 @@ class Orchestrator(GardesMixin):
                     )
                     break
 
-            if self.standalone_case and tool_calls:
+            if getattr(self, "standalone_case", False) is True and tool_calls:
                 raise ValueError("Appel d’outil inattendu pendant une analyse sans outil")
             if tool_calls:
                 self.memory.add_tool_call_message([
