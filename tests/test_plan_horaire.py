@@ -152,3 +152,12 @@ def test_analyse_autonome_avec_objectif():
     assert not standalone_analysis(question)
     assert not standalone_analysis("Sans outil, " + question + " Lis le fichier de suivi.")
     assert not standalone_analysis("Sans outil, " + RETARD)
+
+
+def test_conseils_issus_du_plan_sans_chiffres_inventes():
+    plan = parse(RETARD)
+    assert "début de H2" in plan.advice("renfort")
+    assert "volume traité" in plan.advice("DEBIT")
+    assert "90 colis à H1" in plan.advice("FILE")
+    assert plan.advice("270 colis en retard") == plan.advice("FILE")
+    assert "impossible" in parse(RETARD.replace("Maximum 2", "Maximum 1")).advice("DEBIT")

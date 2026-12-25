@@ -30,18 +30,39 @@ class HourlyPlan:
         return all(row.queue == 0 for row in checks)
 
     def briefing(self) -> str:
-        """Confier la recommandation à Qwen sans lui faire recalculer le planning."""
-        risk = (
-            "Si le débit réel est inférieur au débit prévu, la file risque de dépasser la prévision."
-            if self.feasible
-            else "Le planning ne suffit pas pour respecter l’objectif, il faut signaler le retard prévu au responsable."
-        )
+        """Limiter la décision du rédacteur au risque à surveiller en priorité."""
+        goal = "à chaque heure" if self.hourly else "en fin de période"
         return (
-            "Rédige un seul paragraphe opérationnel pour le responsable de site. Une seule version "
-            "en deux phrases courtes, sans introduction, titre, calcul ni ajout. "
-            f"{risk} À chaque fin d’heure, comparer le volume de {self.unit} traité et la file réelle "
-            "aux valeurs du tableau, puis signaler tout écart. Aucune modification des effectifs ou du planning."
+            f"{self.table()}\n\nObjectif de file nulle {goal}. "
+            "Choisis le contrôle prioritaire pour ce planning. Réponds uniquement par un mot parmi "
+            "FILE (attente), DEBIT (volume traité) ou RENFORT (présence du personnel prévu). "
+            "Ne fais aucun calcul."
         )
+
+    def advice(self, choice: str) -> str:
+        """Les valeurs affichées proviennent du plan même si le modèle sort du vocabulaire."""
+        index, peak = max(enumerate(self.rows, 1), key=lambda item: item[1].queue)
+        if not self.feasible:
+            risk = f"L’objectif est impossible à tenir, avec une file prévue de {peak.queue} {self.unit} à H{index}."
+        elif peak.queue:
+            risk = (
+                f"La file peut atteindre {peak.queue} {self.unit} à H{index} avant de se résorber."
+            )
+        else:
+            risk = (
+                "La file doit rester vide à chaque relevé."
+                if self.hourly
+                else "Le plan prévoit une file vide à chaque relevé."
+            )
+        choice = choice.strip().upper()
+        if choice == "RENFORT" and any(row.staff for row in self.rows):
+            start = next(i for i, row in enumerate(self.rows, 1) if row.staff)
+            check = f"Vérifiez la présence des renforts dès le début de H{start}, puis à chaque changement d’effectif."
+        elif choice == "DEBIT":
+            check = "À chaque relevé, signalez tout volume traité inférieur à la prévision pour détecter les retards."
+        else:
+            check = "À chaque relevé, signalez tout dépassement de la file prévue et vérifiez le débit réel."
+        return f"{risk} {check}"
 
     def summary(self) -> str:
         goal = "file nulle à chaque relevé" if self.hourly else "file nulle au dernier relevé"

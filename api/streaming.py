@@ -26,6 +26,7 @@ from agent.erreurs_llm import (
     pour_journal,
 )
 from agent.orchestrator import Orchestrator
+from agent.plan_horaire import HourlyPlan
 from agent.stream_guard import LoopGuard
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,13 @@ def make_stream_api(
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
         experts.adapt(modele, enable_thinking, extra_body)
+        # Le choix brut du contrôle reste interne. Seul le conseil chiffré par
+        # le plan doit parvenir au flux, au callback et à la mémoire.
+        plan = getattr(orch, "hourly_plan", None)
+        select_check = not silent and not tools and isinstance(plan, HourlyPlan)
+        if select_check:
+            # Un seul mot attendu, aucun texte destiné à l’utilisateur.
+            params["max_tokens"] = min(max_tokens, 32)
         summary = getattr(orch, "capacity_summary", "")
         if review_planned and isinstance(summary, str) and summary:
             # Calcul déjà effectué. Le template Qwen exige des réglages cohérents.
@@ -175,7 +183,7 @@ def make_stream_api(
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
-                if enable_thinking and not silent:
+                if enable_thinking and not silent and not select_check:
                     reasoning_delta = orch.llm._delta_reasoning(delta)
                     if reasoning_delta:
                         _put({"type": "reasoning", "content": reasoning_delta})
@@ -201,6 +209,8 @@ def make_stream_api(
                                 )
                 if delta.content:
                     full_content += delta.content
+                    if select_check:
+                        continue
                     if not silent:
                         _put({"type": "token", "content": delta.content})
                     if token_callback:
@@ -311,6 +321,11 @@ def make_stream_api(
                 full_content = text_part
                 return full_content, tool_calls
 
+        if select_check and not tool_calls:
+            full_content = plan.advice(full_content)
+            _put({"type": "token", "content": full_content})
+            if token_callback:
+                token_callback(full_content)
         if full_content and not silent:
             _put({"type": "stream_end"})
             elapsed = round(time.perf_counter() - t0, 2)
