@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 import config
+from agent import experts
 from agent.cache_prefixe import journaliser_cache, tokens_en_cache
 from agent.erreurs_llm import (
     attente_reessai_503,
@@ -90,6 +91,7 @@ def make_stream_api(
             if thinking_budget is not None and config.THINKING_BUDGET_FORWARD:
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
+        experts.adapt(modele, enable_thinking, extra_body)
         if extra_body:
             params["extra_body"] = extra_body
         if tools:

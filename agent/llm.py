@@ -32,6 +32,7 @@ from rich.rule import Rule
 from rich.spinner import Spinner
 from rich.text import Text
 
+from agent import experts
 from agent.arguments_outils import arguments_json
 from agent.cache_prefixe import journaliser_cache
 from agent.erreurs_llm import (
@@ -234,6 +235,7 @@ def _build_xml_tool_call(
 class LLMClient:
     def __init__(self, model: str = LLM_MODEL):
         self.model = model
+        self.auto_expert = False
         # Identité vue par le journal d'usage du gateway (klody-core brique 1) :
         # X-Klody-App + X-Klody-Source + X-Klody-Session posés en default_headers
         # du client → couvrent TOUS les appels (stream_chat, mais aussi les usages directs de
@@ -384,6 +386,7 @@ class LLMClient:
             if thinking_budget is not None and THINKING_BUDGET_FORWARD:
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
+        experts.adapt(modele, enable_thinking, extra_body)
         if extra_body:
             params["extra_body"] = extra_body
         if tools:

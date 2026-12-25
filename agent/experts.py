@@ -1,0 +1,69 @@
+"""Experts locaux du chat. Les autres clients du modèle partagé restent inchangés."""
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+import config
+import httpx
+
+LABELS = {
+    "qwen4": "Rapide · Qwen 4",
+    "nano": "Expert · Mistral 5 Nano",
+    "muse": "Code · Muse Glimmer 1.5",
+}
+COLLAB = "Collaboration · Qwen + Nano"
+
+
+def enabled() -> bool:
+    return (
+        config.LOCAL_EXPERTS and config.BACKEND == "mlx"
+        and urlsplit(config.LLM_BASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    )
+
+
+def menu(data: list[dict]) -> list[str]:
+    ids = [row["id"] for row in data]
+    if not enabled():
+        return ids
+    available = set(ids) & LABELS.keys()
+    hidden = {row.get("alias_of") for row in data if row["id"] in available}
+    choices = [label for key, label in LABELS.items() if key in available]
+    if {"nano", "qwen4"} <= available:
+        choices.append(COLLAB)
+    return choices + [m for m in ids if m not in available and m not in hidden]
+
+
+def selection(choice: str) -> str:
+    if enabled():
+        if choice == COLLAB:
+            return "qwen4"
+        for key, label in LABELS.items():
+            if choice == label:
+                return key
+    return choice
+
+
+def automatic(code: bool, difficulty: str) -> str | None:
+    """Confirmer l'alias auprès du gateway sans charger de poids ni suivre de redirection."""
+    if not enabled():
+        return None
+    target = "muse" if code else "nano" if difficulty == "hard" else "qwen4"
+    try:
+        r = httpx.get(config.LLM_BASE_URL.rstrip("/") + "/models", timeout=1.5, trust_env=False)
+        r.raise_for_status()
+        if any(row.get("id") == target and row.get("owned_by") == "klody-core"
+               for row in r.json()["data"]):
+            return target
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return None
+
+
+def adapt(model: str, thinking: bool, extra: dict) -> None:
+    """Les trois templates ne partagent ni les niveaux ni le budget de pensée."""
+    if not enabled() or model not in LABELS:
+        return
+    effort = "low"
+    if thinking and model != "qwen4":
+        effort = "high" if model == "nano" else "medium"
+    extra["chat_template_kwargs"] = {"reasoning_effort": effort}
