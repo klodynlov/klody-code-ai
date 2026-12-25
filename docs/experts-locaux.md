@@ -16,7 +16,9 @@ Pour le snapshot Nano équipé de poids MTP, le script de préparation de Klody 
 
 ## Collaboration et études de cas sans outil
 
-La sélection manuelle de Collaboration prépare Qwen 4 en arrière-plan si le catalogue local contient les deux experts, que la mémoire réservée est nulle et que tous les moteurs sont arrêtés. Cette requête technique contient seulement « OK » et demande un jeton. Elle passe par les contrôles mémoire de Klody Core. La préparation est facultative et peut occuper la mémoire de Qwen avant le premier message. Le mode Auto ne lance pas cette préparation.
+La sélection manuelle de Collaboration et certaines premières saisies en Auto peuvent préparer Qwen 4. Pour une analyse sans outils à trois critères, Klody UI envoie uniquement le signal `prepare_collaboration` une fois par session. Ce signal ne force aucun choix. Il peut être anticipé à tort ou arriver trop tard lors d’un collage. Le serveur limite les indices à un par minute et par connexion. Klody Core vérifie sous verrou que rien ne tourne et que la pression et les marges mémoire le permettent. L’ancienne passerelle ignore la préparation (HTTP 404). Le chat fonctionne dans les deux cas.
+
+En Auto local, les huit dernières classifications validées sont réutilisables cinq minutes pour un texte et un modèle identiques. Seuls une empreinte, une échéance, le type et la difficulté sont conservés en mémoire. Un changement de modèle, un chargement ou une nouvelle session réinitialisent ce cache. La disponibilité des experts est réévaluée et la réponse est toujours régénérée.
 
 Le chat reconnaît localement certaines analyses autonomes, dès le premier tour, en Auto ou Collaboration. Exemple de demande éligible.
 
@@ -27,3 +29,7 @@ Une consigne explicite sans outils, un cas autonome, une demande d’analyse et 
 Pour une synthèse explicitement courte (4 à 8 phrases en chiffres, ou « en bref »), Qwen réserve deux phrases à Nano. Nano utilise le niveau de raisonnement `low` si le brouillon tient en 1 200 caractères. Les autres relectures restent en `high`. Le nombre de phrases est une consigne. Aucune réponse n’est coupée à 30 secondes. Le chargement des poids et la durée du raisonnement peuvent faire dépasser cet objectif.
 
 Mesurer depuis l’envoi jusqu’à l’événement `done`, vérifier les deux réponses en mémoire et compter séparément le temps entre la sélection manuelle et la fin de la préparation. Comparer les résultats chiffrés, les hypothèses, les risques et les conditions de validation sur des questions inédites.
+
+## Banc numérique local
+
+Lancer `python -m bench.collaboration /chemin/prive/essai.jsonl` sur un Core local libre. Utiliser un fichier neuf pour une nouvelle série. Réutiliser le même chemin reprend une série interrompue. Le fichier contient les sorties visibles, les temps et les compteurs. Les 50 brouillons sont produits en bloc puis relus par Nano pour éviter les permutations de modèles. Le score strict exige du JSON brut. Le score numérique accepte aussi un unique bloc Markdown. Cette mesure isolée ne donne ni la latence du chat ni la qualité des réponses ouvertes.

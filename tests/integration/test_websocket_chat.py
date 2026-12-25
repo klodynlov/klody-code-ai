@@ -832,3 +832,66 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         assert calls[0]["tools"]
         assert any("Vérification par Mistral" in m["content"] for m in calls[0]["messages"])
         assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "high"
+
+
+def test_indice_auto_unique_sans_brouillon(chat_client, monkeypatch):
+    from threading import Event
+    from unittest.mock import Mock
+
+    from agent import experts
+
+    started = Event()
+    warm = Mock(side_effect=started.set)
+    monkeypatch.setattr(experts, "warm_collaboration", warm)
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    hint = {"type": "prepare_collaboration"}
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        ws.send_json({**hint, "content": "ignoré"})
+        ws.send_json({"type": "model_change", "model": "qwen4"})
+        _drain_until(ws, "model_changed")
+        ws.send_json(hint)
+        ws.send_json({"type": "model_change", "model": "auto"})
+        _drain_until(ws, "model_changed")
+        warm.assert_not_called()
+        ws.send_json(hint)
+        assert started.wait(2)
+        ws.send_json(hint)
+        ws.send_json({"type": "session_new"})
+        assert _drain_until(ws, "session_init")[-1]["model"] == "auto"
+        ws.send_json(hint)
+        ws.send_json({"type": "ping"})
+        _drain_until(ws, "pong")
+    warm.assert_called_once_with()
+
+
+def test_routage_reutilise_mais_generation_neuve(chat_client, monkeypatch):
+    from unittest.mock import Mock
+
+    from agent import experts, orchestrator, router
+
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    monkeypatch.setattr(experts, "automatic", lambda *a, **k: "qwen4")
+    monkeypatch.setattr(orchestrator, "ROUTER_ENABLED", True)
+    monkeypatch.setattr(orchestrator.Orchestrator, "_detect_interactive_skill", lambda *_: False)
+    classify = Mock(return_value='{"difficulty":"easy","task_type":"explain","reasoning":"ok"}')
+    monkeypatch.setattr(router.Router, "_call_llm", classify)
+    turns = []
+
+    def stream(self, **params):
+        if not params.get("stream"):
+            return _Completion("")
+        turns.append(1)
+        return iter(_text_turn("Réponse " + str(len(turns))))
+
+    monkeypatch.setattr(_Completions, "create", stream)
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        for i in range(3):
+            if i == 2:
+                ws.send_json({"type": "session_new"})
+                _drain_until(ws, "session_init")
+            ws.send_json({"type": "chat", "content": "Explique le résultat de ce calcul."})
+            _drain_until(ws, "done")
+            assert classify.call_count == (2 if i == 2 else 1)
+            assert len(turns) == i + 1

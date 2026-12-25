@@ -14,9 +14,11 @@ retry borné (réinjection d'un message de correction) AVANT le fallback safe �
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import asdict, dataclass
 from typing import Literal
 
@@ -329,10 +331,42 @@ _CORRECTION_PROMPT = (
 )
 
 
+class RouteCache:
+    """Huit classifications validées par session, sans texte ni réponse du modèle."""
+
+    def __init__(self) -> None:
+        self.entries: dict[bytes, tuple[float, Difficulty, TaskType]] = {}
+
+    @staticmethod
+    def key(model: str, prompt: str) -> bytes:
+        return hashlib.sha256(json.dumps([model, prompt]).encode()).digest()
+
+    def get(self, model: str, prompt: str) -> RoutingDecision | None:
+        key = self.key(model, prompt)
+        entry = self.entries.get(key)
+        if entry is None:
+            return None
+        expiry, difficulty, task = entry
+        if time.monotonic() >= expiry:
+            del self.entries[key]
+            return None
+        return RoutingDecision(
+            difficulty=difficulty, task_type=task, reasoning="Classification réutilisée dans cette session",
+            **_decide_strategy(difficulty, task),
+        )
+
+    def put(self, model: str, prompt: str, decision: RoutingDecision) -> None:
+        key = self.key(model, prompt)
+        if len(self.entries) >= 8 and key not in self.entries:
+            del self.entries[next(iter(self.entries))]
+        self.entries[key] = (time.monotonic() + 300, decision.difficulty, decision.task_type)
+
+
 class Router:
     """Router LLM léger qui classifie une demande coding."""
 
     def __init__(self, model: str | None = None):
+        self.cache: RouteCache | None = None
         self.model = model or LLM_MODEL
         # Résumé de la dernière erreur de transport (« HTTP 503 »…), pour que le
         # fallback en nomme la cause. Vide après un appel réussi.
@@ -366,6 +400,11 @@ class Router:
         Une erreur de TRANSPORT (réseau/timeout) court-circuite le retry → fallback
         direct (réessayer le parse serait inutile).
         """
+        cache = getattr(self, "cache", None)
+        if cache is not None:
+            cached = cache.get(self.model, user_prompt)
+            if cached is not None:
+                return cached
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": _ROUTER_SYSTEM},
             {"role": "user", "content": user_prompt},
@@ -384,6 +423,8 @@ class Router:
             last_raw = raw
             decision = self._parse_response(raw, user_prompt)
             if decision is not None:
+                if cache is not None:
+                    cache.put(self.model, user_prompt, decision)
                 return decision
             if attempt < _ROUTER_MAX_RETRIES:
                 logger.warning(

@@ -214,7 +214,7 @@ from agent.orchestrateur.routage import (
 )
 from agent.profiler import get_profiler
 from agent.prompts import compose_system_prompt, load_prompt_file
-from agent.router import TYPES_QUI_ECRIVENT, short_answer_limit, standalone_analysis
+from agent.router import TYPES_QUI_ECRIVENT, RouteCache, short_answer_limit, standalone_analysis
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +294,7 @@ class Orchestrator(GardesMixin):
         self._sandbox_timeout = SANDBOX_TIMEOUT
         # Router adaptatif — classifie chaque prompt avant la boucle ReAct.
         self._router_enabled = ROUTER_ENABLED
+        self.route_cache: RouteCache | None = None
         self._router = None  # lazy
         self.last_routing = None  # dernière décision, pour debug et étapes futures
         # Modèle ÉPINGLÉ par un choix manuel explicite dans le sélecteur de l'UI.
@@ -390,6 +391,7 @@ class Orchestrator(GardesMixin):
         if self._router is None:
             from agent.router import Router
             self._router = Router()
+            self._router.cache = getattr(self, "route_cache", None)
         return self._router
 
     def _route_model(self, task_type: str, *, force_generalist: bool = False) -> None:

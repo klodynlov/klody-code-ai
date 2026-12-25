@@ -114,12 +114,10 @@ def warm_collaboration() -> None:
         if (not {"qwen4", "nano"} <= workers.keys() or state["resident_gb"] != 0
                 or any(w["running"] or w["inflight"] for w in workers.values())):
             return
-        # Requête ordinaire soumise aux garde-fous du gateway, sans données du chat.
+        # Core revérifie sous verrou et ne lance aucune génération. Ancien Core → 404 ignoré.
         httpx.post(
-            base + "/chat/completions",
+            base[:-3] + "/admin/prepare-collaboration",
             headers={**en_tetes(), "X-Klody-Source": "system"},
-            json={"model": "qwen4", "messages": [{"role": "user", "content": "OK"}],
-                  "max_tokens": 1, "stream": False},
             timeout=15, trust_env=False,
         ).raise_for_status()
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
