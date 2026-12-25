@@ -164,3 +164,92 @@ def test_relecture_auto_sans_substitution():
     assert flags == [False, True]
     assert orch.memory.messages[-1]["content"] == "première réponse"
     assert "indisponible" in orch._emit.call_args.args[0]["content"]
+
+
+def test_sonde_lecture_seule_du_budget(monkeypatch):
+    gateway = Mock()
+    workers = {
+        "brain": {"running": True, "inflight": 1, "canary": False, "est_ram_gb": 52},
+        "nano": {"running": False, "est_ram_gb": 72},
+        "qwen4": {"running": True, "inflight": 0, "canary": False, "est_ram_gb": 41},
+    }
+    gateway.json.return_value = {"workers": workers, "budget_gb": 95}
+    get = Mock(return_value=gateway)
+    monkeypatch.setattr(httpx, "get", get)
+    assert experts.review_blocked() is True
+    get.assert_called_once_with("http://127.0.0.1:8090/healthz", timeout=0.25, trust_env=False)
+    workers["brain"]["inflight"] = 0
+    assert experts.review_blocked() is False
+    workers["nano"]["running"] = True
+    assert experts.review_blocked() is False
+    gateway.json.return_value = {}
+    assert experts.review_blocked() is None
+    get.side_effect = httpx.ConnectError("offline")
+    assert experts.review_blocked() is None
+    get.reset_mock()
+    monkeypatch.setattr(config, "LLM_BASE_URL", "https://example.org/v1")
+    assert experts.review_blocked() is None
+    get.assert_not_called()
+
+
+@pytest.mark.parametrize("states,duration", [
+    ([True, True, False], 1.0), ([None], 5.0), ([False], 5.0),
+    ([True, None], 5.0), ([True] * 10, 5.0),
+])
+def test_pause_relecture_bornee(monkeypatch, states, duration):
+    from api import streaming
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda t: now.__setitem__(0, now[0] + t))
+    monkeypatch.setattr(streaming, "time", clock)
+    probe = Mock(side_effect=states)
+    monkeypatch.setattr(experts, "review_blocked", probe)
+    streaming._wait_review_retry(5, None)
+    assert now[0] == duration
+    assert probe.call_count == len(states)
+
+
+def test_stop_pendant_pause_relecture(monkeypatch):
+    from api import streaming
+    flag = [False]
+    monkeypatch.setattr(experts, "review_blocked", lambda: True)
+    monkeypatch.setattr(streaming, "time", SimpleNamespace(
+        monotonic=lambda: 0.0, sleep=lambda _: flag.__setitem__(0, True),
+    ))
+    with pytest.raises(StopGeneration):
+        streaming._wait_review_retry(5, flag)
+
+
+@pytest.mark.parametrize("silent,model,error,fast", [
+    (True, "nano", "RAM insuffisante", True),
+    (False, "nano", "RAM insuffisante", False),
+    (True, "muse", "RAM insuffisante", False),
+    (True, "nano", "maintenance", False),
+])
+def test_reprise_anticipee_uniquement_pour_la_relecture(monkeypatch, silent, model, error, fast):
+    from api import streaming
+    from openai import InternalServerError
+
+    monkeypatch.setattr(config, "LLM_503_ESSAIS", 1)
+    monkeypatch.setattr(config, "LLM_503_ATTENTE_S", 5)
+    pause = Mock()
+    monkeypatch.setattr(streaming, "_wait_review_retry", pause)
+    clock = Mock()
+    clock.perf_counter.return_value = 0.0
+    monkeypatch.setattr(streaming, "time", clock)
+    request = httpx.Request("POST", config.LLM_BASE_URL + "/chat/completions")
+    refusal = InternalServerError(error, response=httpx.Response(503, request=request),
+                                  body={"error": error})
+    orch = Mock()
+    orch.llm.model = model
+    orch.llm.total_tokens = 0
+    orch.llm._repli_503_a = None
+    create = orch.llm.client.chat.completions.create
+    create.side_effect = [refusal, iter([])]
+    streaming.make_stream_api(orch, lambda _: None, None)([], silent=silent)
+    assert [c.kwargs["model"] for c in create.call_args_list] == [model, model]
+    if fast:
+        pause.assert_called_once_with(5, None)
+        clock.sleep.assert_not_called()
+    else:
+        pause.assert_not_called()
+        clock.sleep.assert_called_once_with(5)

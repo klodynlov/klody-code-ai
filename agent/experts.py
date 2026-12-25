@@ -71,3 +71,25 @@ def adapt(model: str, thinking: bool, extra: dict) -> None:
     if thinking and model != "qwen4":
         effort = "high" if model == "nano" else "medium"
     extra["chat_template_kwargs"] = {"reasoning_effort": effort}
+
+
+def review_blocked() -> bool | None:
+    """Une requête en cours empêche-t-elle Nano de tenir dans le budget local ?"""
+    base = config.LLM_BASE_URL.rstrip("/")
+    if not enabled() or not base.endswith("/v1"):
+        return None
+    try:
+        # Lecture seule. Klody Core garde la décision finale (RAM réelle, réserve, LRU).
+        response = httpx.get(base[:-3] + "/healthz", timeout=0.25, trust_env=False)
+        response.raise_for_status()
+        state = response.json()
+        workers = state["workers"]
+        if workers["nano"]["running"]:
+            return False
+        active = sum(
+            worker["est_ram_gb"] for worker in workers.values()
+            if worker["running"] and worker["inflight"] > 0 and not worker["canary"]
+        )
+        return active + workers["nano"]["est_ram_gb"] > state["budget_gb"]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+        return None
