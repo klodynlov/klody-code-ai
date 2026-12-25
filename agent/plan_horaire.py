@@ -37,10 +37,12 @@ class HourlyPlan:
             else "Le planning ne suffit pas pour respecter l’objectif, il faut signaler le retard prévu au responsable."
         )
         return (
-            "Rédige un seul paragraphe opérationnel pour le responsable de site. Une seule version "
-            "en deux phrases courtes, sans introduction, titre, calcul ni ajout. "
+            f"{self.table()}\n\n"
+            "Ce tableau prévisionnel sera affiché automatiquement. Rédige uniquement une consigne "
+            "de suivi pour le responsable de site en deux phrases courtes, sans titre. "
             f"{risk} À chaque fin d’heure, comparer le volume de {self.unit} traité et la file réelle "
-            "aux valeurs du tableau, puis signaler tout écart. Aucune modification des effectifs ou du planning."
+            "aux valeurs du tableau, puis signaler tout écart. Garde le planning inchangé. "
+            "Aucun relevé réel n’est attendu pour cet exercice."
         )
 
     def summary(self) -> str:

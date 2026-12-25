@@ -838,7 +838,8 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         options = calls[0]["extra_body"]["chat_template_kwargs"]
         if logistique:
             if logistique == "phases":
-                assert "volume de colis" in prompt and "175 €" not in prompt
+                assert "volume de colis" in prompt and "175 €" in prompt
+                assert "| H1 | 210 | 160 | 0 | 160 | 160 | 90 | 90 |" in prompt
             else:
                 assert prompt.startswith(q + "\n\n[Bilan horaire calculé]") and "96 €" in prompt
             assert options == {"enable_thinking": False, "reasoning_effort": "off"}
