@@ -104,9 +104,12 @@ def make_stream_api(
             "max_tokens": max_tokens,
         }
         # Indice local sans contenu. Seul Core décide si la préparation tient en RAM.
-        if (modele == "qwen4" and not silent and not tools and experts.enabled()
-                and (getattr(orch, "auto_collaboration", False) is True
-                     or getattr(orch, "manual_collaboration", False) is True)):
+        review_planned = (
+            modele == "qwen4" and not silent and not tools and experts.enabled()
+            and (getattr(orch, "auto_collaboration", False) is True
+                 or getattr(orch, "manual_collaboration", False) is True)
+        )
+        if review_planned:
             params["extra_headers"] = {"X-Klody-Review": "nano"}
         extra_body: dict = {}
         if config.LLM_REPETITION_PENALTY > 1.0:
@@ -117,6 +120,11 @@ def make_stream_api(
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
         experts.adapt(modele, enable_thinking, extra_body)
+        summary = getattr(orch, "capacity_summary", "")
+        if review_planned and isinstance(summary, str) and summary:
+            # Calcul déjà effectué. Le template Qwen exige des réglages cohérents.
+            extra_body["chat_template_kwargs"] = {"enable_thinking": False, "reasoning_effort": "off"}
+            params["temperature"] = 0.0
         if (modele == "nano" and silent and not tools and not enable_thinking
                 and getattr(orch, "brief_case", False) is True and experts.enabled()
                 and config.THINKING_BUDGET_FORWARD and thinking_budget is not None):
