@@ -719,3 +719,58 @@ class TestApercuBlenderDansLeChat:
         assert reponse.status_code == 200
         assert reponse.headers["content-type"] == "image/png"
         assert reponse.content == image.read_bytes()
+
+
+def test_collaboration_auto_puis_question_simple_et_pin(chat_client, monkeypatch):
+    from unittest.mock import Mock
+
+    import httpx
+    from agent import experts, orchestrator
+    from agent.router import RoutingDecision
+
+    monkeypatch.setattr("config.LOCAL_EXPERTS", True)
+    monkeypatch.setattr("config.BACKEND", "mlx")
+    monkeypatch.setattr("config.LLM_BASE_URL", "http://127.0.0.1:8090/v1")
+    monkeypatch.setattr(orchestrator, "ROUTER_ENABLED", True)
+    monkeypatch.setattr(orchestrator.Orchestrator, "_detect_interactive_skill", lambda *_: False)
+    router = Mock()
+    router.classify.side_effect = [
+        RoutingDecision(level, "explain", 6, False, False, "analyse")
+        for level in ("hard", "easy", "hard", "easy")
+    ]
+    monkeypatch.setattr(orchestrator.Orchestrator, "router", property(lambda _: router))
+    gateway = Mock()
+    gateway.json.return_value = {"data": [
+        {"owned_by": "klody-core", "id": key} for key in ("qwen4", "nano", "muse")
+    ]}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=gateway))
+    models = []
+
+    def stream(self, **params):
+        if not params.get("stream"):
+            return _Completion("")
+        model = params["model"]
+        models.append(model)
+        return iter(_text_turn("Avis" if model == "nano" else "Résultat"))
+
+    monkeypatch.setattr(_Completions, "create", stream)
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        for pin, expected, auto_review in [
+            (None, ["qwen4", "nano"], True),
+            (None, ["qwen4"], False),
+            (experts.LABELS["qwen4"], ["qwen4"], False),
+            (experts.COLLAB, ["qwen4", "nano"], False),
+        ]:
+            models.clear()
+            if pin:
+                ws.send_json({"type": "model_change", "model": pin})
+                _drain_until(ws, "model_changed")
+            ws.send_json({"type": "chat", "content": "Explique le résultat de ce calcul."})
+            events = _drain_until(ws, "done")
+            assert models == expected
+            decision = next(e["decision"] for e in events if e["type"] == "router_decision")
+            assert (experts.COLLAB in decision["reasoning"]) == auto_review
+            notes = [e for e in events if e["type"] == "assistant"
+                     and "Vérification par Mistral" in e["content"]]
+            assert len(notes) == int("nano" in expected)
