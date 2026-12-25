@@ -140,7 +140,7 @@ from tools.validateur import valider_fichier as vf_valider_fichier
 from tools.vision import analyser_image as vn_analyser_image
 from tools.voice import speak as vc_speak
 
-from agent import journal_client, preview_errors, semantic_memory
+from agent import experts, journal_client, preview_errors, semantic_memory
 from agent.arguments_outils import arguments_dict, arguments_json
 from agent.llm import LLMClient
 from agent.long_term_memory import (
@@ -409,9 +409,24 @@ class Orchestrator(GardesMixin):
         chemin d'accès au coder.
         """
         self._code_model_active = False
+        self.llm.auto_expert = False
         if self._pinned_model:
-            self._code_model_active = bool(CODE_MODEL) and self._pinned_model == CODE_MODEL
+            self._code_model_active = (
+                (bool(CODE_MODEL) and self._pinned_model == CODE_MODEL)
+                or (experts.enabled() and self._pinned_model == "muse" and not force_generalist)
+            )
             return
+        if experts.enabled() and self.llm.model in (LLM_MODEL, CODE_MODEL, *experts.LABELS):
+            code = task_type in _CODE_TASK_TYPES
+            difficulty = getattr(self.last_routing, "difficulty", "")
+            chosen = None if force_generalist else experts.automatic(code, difficulty)
+            if chosen:
+                self.llm.switch_to(chosen, LLM_BASE_URL, LLM_API_KEY)
+                self.llm.auto_expert = True
+                self._code_model_active = code
+                return
+            if self.llm.model in experts.LABELS:
+                self.llm.switch_to(LLM_MODEL, LLM_BASE_URL, LLM_API_KEY)
         if not CODE_MODEL:
             return
         if self.llm.model not in (LLM_MODEL, CODE_MODEL):
