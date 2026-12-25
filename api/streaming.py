@@ -112,6 +112,11 @@ def make_stream_api(
                 ctk["thinking_budget"] = thinking_budget
             extra_body["chat_template_kwargs"] = ctk
         experts.adapt(modele, enable_thinking, extra_body)
+        if (modele == "nano" and silent and not tools and not enable_thinking
+                and getattr(orch, "brief_case", False) is True and experts.enabled()
+                and config.THINKING_BUDGET_FORWARD and thinking_budget is not None):
+            # oMLX attend ce paramètre à la racine, en dehors du template Jinja.
+            extra_body["thinking_budget"] = thinking_budget
         if extra_body:
             params["extra_body"] = extra_body
         if tools:

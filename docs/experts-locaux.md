@@ -26,7 +26,19 @@ Le chat reconnaît localement certaines analyses autonomes, dès le premier tour
 
 Une consigne explicite sans outils, un cas autonome, une demande d’analyse et au moins trois critères sont nécessaires. La voie directe conserve la base locale et la conversation. Elle évite le chargement du modèle de classification et omet le contexte du dépôt, les compétences, la mémoire externe et les schémas d’outils. Les échanges déjà entamés, plans ouverts, questionnaires et choix individuels conservent le parcours habituel.
 
-Pour une synthèse explicitement courte (4 à 8 phrases en chiffres, ou « en bref »), Qwen réserve deux phrases à Nano. Nano utilise le niveau de raisonnement `low` si le brouillon tient en 1 200 caractères. Les autres relectures restent en `high`. Le nombre de phrases est une consigne. Aucune réponse n’est coupée à 30 secondes. Le chargement des poids et la durée du raisonnement peuvent faire dépasser cet objectif.
+Pour une synthèse explicitement courte (4 à 8 phrases en chiffres, ou « en bref »), Qwen réserve deux phrases à Nano. Le nombre de phrases est une consigne. Aucune réponse n’est coupée à 30 secondes.
+
+| Brouillon d’une étude autonome courte | Relecture locale de Nano |
+|---|---|
+| Jusqu’à 600 caractères inclus | Effort `low`, température nulle, budget de réflexion interne de 896 jetons avec oMLX |
+| De 601 à 1 200 caractères | Effort `low` sans budget supplémentaire |
+| Au-delà de 1 200 caractères | Effort `high` sans budget supplémentaire |
+
+Pour les autres demandes, notamment avec outils ou historique, la relecture approfondie reste en vigueur. Les appels directs au modèle Expert conservent leurs réglages. La limite de 600 caractères est une précaution empirique pour les brouillons denses. La longueur ne garantit pas la simplicité du calcul.
+
+La passerelle locale transmet `thinking_budget` à la racine du corps de requête oMLX. Il limite la phase de réflexion interne de Nano, sans réduire le plafond de génération de 8 192 jetons du profil court. Un moteur qui ignore le champ peut rester lent. Si le serveur refuse la requête (400 ou 422), si l’avis est vide ou s’il contient un appel d’outil, le chat refait une seule tentative sans ce budget. L’arrêt demandé est prioritaire. Les erreurs de transport ne déclenchent pas cette tentative. Les règles habituelles de reprise sur indisponibilité mémoire restent applicables.
+
+Pour revenir aux consignes et réglages antérieurs, définir `THINKING_BUDGET_FORWARD=false` puis relancer l’API. Ce réglage global désactive aussi la transmission des budgets par type de tâche. Pour comparer deux profils, conserver les mêmes questions et brouillons, puis examiner les chiffres, les hypothèses et les erreurs introduites par la relecture. Distinguer le temps de chargement, la génération et le total du chat.
 
 Mesurer depuis l’envoi jusqu’à l’événement `done`, vérifier les deux réponses en mémoire et compter séparément le temps entre la sélection manuelle et la fin de la préparation. Comparer les résultats chiffrés, les hypothèses, les risques et les conditions de validation sur des questions inédites.
 

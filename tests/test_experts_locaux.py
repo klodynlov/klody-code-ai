@@ -369,3 +369,58 @@ def test_cache_routage_limites_et_isolation(monkeypatch):
     for i in range(10):
         cache.put("brain", str(i), again)
     assert len(cache.entries) == 8 and cache.get("brain", "0") is None
+
+
+def _brief_review(monkeypatch, length=600):
+    monkeypatch.setattr(config, "THINKING_BUDGET_FORWARD", True)
+    orch = Mock()
+    orch.memory.messages = [{"role": "assistant", "content": "x" * length}]
+    orch.brief_case = True
+    orch.llm.stream_chat.return_value = ("avis complet", None)
+    return orch
+
+
+@pytest.mark.parametrize("reason", ["disabled", "long", "remote", "ordinary", "dense"])
+def test_pas_de_budget_nano_hors_profil(monkeypatch, reason):
+    orch = _brief_review(monkeypatch, length={"long": 1201, "dense": 601}.get(reason, 600))
+    if reason == "disabled":
+        monkeypatch.setattr(config, "THINKING_BUDGET_FORWARD", False)
+    if reason == "remote":
+        monkeypatch.setattr(config, "LLM_BASE_URL", "https://example.org/v1")
+    if reason == "ordinary":
+        orch.brief_case = False
+    review_answer(orch, "question")
+    args = orch.llm.stream_chat.call_args.kwargs
+    assert "thinking_budget" not in args and "temperature" not in args
+    assert args["enable_thinking"] == (reason in {"long", "ordinary"})
+
+
+@pytest.mark.parametrize("issue", [400, 422, "empty", "tool"])
+def test_relecture_repli_unique_sans_budget(monkeypatch, issue):
+    orch = _brief_review(monkeypatch)
+    rejected = RuntimeError("thinking_budget")
+    rejected.status_code = issue
+    first = {"empty": (" ", None), "tool": ("erroné", [{"id": "test"}])}.get(issue, rejected)
+    orch.llm.stream_chat.side_effect = [first, ("avis complet", None)]
+    review_answer(orch, "question")
+    attempt, retry = orch.llm.stream_chat.call_args_list
+    assert attempt.kwargs["thinking_budget"] == 896 and attempt.kwargs["temperature"] == 0
+    assert attempt.args == retry.args
+    assert retry.kwargs == {"tools": None, "silent": True, "enable_thinking": False}
+    content = orch.memory.messages[-1]["content"]
+    assert content.endswith("avis complet") and "erroné" not in content
+    orch.memory.save.assert_called_once()
+
+
+def test_arret_et_erreur_transport_sans_double_generation(monkeypatch):
+    orch = _brief_review(monkeypatch)
+    orch.llm.stream_chat.side_effect = StopGeneration
+    with pytest.raises(StopGeneration):
+        review_answer(orch, "question")
+    orch.llm.stream_chat.assert_called_once()
+    orch.llm.stream_chat.reset_mock()
+    orch.llm.stream_chat.side_effect = httpx.ReadTimeout("timeout")
+    review_answer(orch, "question")
+    orch.llm.stream_chat.assert_called_once()
+    assert orch.memory.messages[-1]["content"] == "x" * 600
+    orch.memory.save.assert_not_called()
