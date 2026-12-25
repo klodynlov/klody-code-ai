@@ -777,7 +777,8 @@ def test_collaboration_auto_puis_question_simple_et_pin(chat_client, monkeypatch
 
 
 @pytest.mark.parametrize("manual", [False, True])
-def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
+@pytest.mark.parametrize("logistique", [False, True])
+def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique):
     monkeypatch.setattr("config.THINKING_BUDGET_FORWARD", True)
     from unittest.mock import Mock
 
@@ -814,6 +815,11 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
             _drain_until(ws, "model_changed")
         q = ("Sans outil, compare les risques, le coût et le plan de validation. "
              "Cas fictif de deux entrepôts, en 4 phrases maximum.")
+        if logistique:
+            q = ("Sans outil, analyse ce cas fictif. Trois lignes traitent chacune 80 palettes/h. "
+                 "La demande est de 210 palettes/h. Une ligne est en panne pendant 3 h. "
+                 "Un renfort de 50 palettes/h coûte 32 €/h. En 5 phrases maximum, évalue "
+                 "les risques, la capacité et le coût et propose un plan de validation.")
         ws.send_json({"type": "chat", "content": q})
         events = _drain_until(ws, "done")
         router.classify.assert_not_called()
@@ -821,7 +827,16 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         assert all(not c.get("tools") for c in calls)
         assert calls[0]["extra_headers"] == {"X-Klody-Review": "nano"}
         assert "extra_headers" not in calls[1]
-        assert calls[0]["messages"][-1]["content"].startswith(q + "\n\n[Format de la collaboration]")
+        prompt = calls[0]["messages"][-1]["content"]
+        options = calls[0]["extra_body"]["chat_template_kwargs"]
+        if logistique:
+            assert prompt.startswith(q + "\n\n[Bilan horaire calculé]")
+            assert options == {"enable_thinking": False, "reasoning_effort": "off"}
+            assert calls[0]["temperature"] == 0.0
+            assert "96 €" in prompt and "96 €" in calls[1]["messages"][0]["content"]
+        else:
+            assert prompt.startswith(q + "\n\n[Format de la collaboration]")
+            assert options["reasoning_effort"] == "low"
         assert json.loads(calls[1]["messages"][-1]["content"]) == {
             "question": q, "réponse": "Résultat",
         }
@@ -836,6 +851,8 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         ws.send_json({"type": "chat", "content": q2})
         _drain_until(ws, "done")
         router.classify.assert_called_once_with(q2)
+        assert calls[0]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "low"
+        assert "96 €" not in calls[1]["messages"][0]["content"]
         assert calls[0]["tools"]
         assert any("Vérification par Mistral" in m["content"] for m in calls[0]["messages"])
         assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "high"

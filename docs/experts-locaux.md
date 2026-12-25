@@ -54,3 +54,27 @@ ne contient aucun texte de la conversation. Klody Core peut alors préparer une
 partie de Nano pendant la rédaction, si la mémoire le permet. Un ancien Core
 ignore cet en-tête. Le second avis attend toujours la fin du brouillon et
 conserve les mêmes consignes, le même contexte et les mêmes budgets.
+
+### Capacité logistique à flux constant
+
+En Collaboration, une étude fictive brève et autonome sans outil peut bénéficier
+d’un calcul local avant la rédaction. Par exemple, « Sans outil, analyse ce cas
+fictif. Trois lignes traitent chacune 80 palettes/h. La demande est de 210 palettes/h.
+Une ligne est en panne pendant 3 h. Un renfort de 50 palettes/h coûte 32 €/h.
+En 5 phrases maximum, évalue les risques, la capacité et le coût et propose un
+plan de validation. »
+
+Le calcul suppose une file initiale vide et des renforts disponibles dès le
+début de l’incident. Il distingue la file accumulée sans intervention du débit
+obtenu avec le minimum de renforts, arrondi à l’entier supérieur. Dans l’exemple,
+150 palettes attendraient sans renfort. Un renfort coûte 96 € et laisse une
+marge nulle. Il faut vérifier que les 630 palettes sont traitées en trois heures,
+sans file à chaque relevé horaire.
+
+La reconnaissance exige quatre données cohérentes et des formulations prises en
+charge dans `agent/logistique.py`. Un débit collectif ambigu, des unités mixtes,
+un renfort unique insuffisant ou une contrainte supplémentaire laissent la main
+à l’analyse habituelle. Quand le calcul réussit, Qwen rédige directement à
+température nulle, sans réflexion supplémentaire. Nano reçoit le bilan calculé,
+l’énoncé et le brouillon pour les vérifier. Les limites de contexte et les budgets
+de relecture restent inchangés. Le bilan ne s’applique qu’au tour courant.

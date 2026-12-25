@@ -143,6 +143,7 @@ from tools.voice import speak as vc_speak
 from agent import experts, journal_client, preview_errors, semantic_memory
 from agent.arguments_outils import arguments_dict, arguments_json
 from agent.llm import LLMClient
+from agent.logistique import capacity_case
 from agent.long_term_memory import (
     get_long_term_memory,
     invalider_section_de_session,
@@ -236,6 +237,7 @@ class Orchestrator(GardesMixin):
     manual_collaboration: bool = False
     standalone_case: bool = False
     brief_case: bool = False
+    capacity_summary: str = ""
     auto_collaboration: bool = False
 
     # État du garde « décisions du projet jamais ouvertes », remis à neuf par
@@ -739,6 +741,15 @@ class Orchestrator(GardesMixin):
                 "Explique le risque et les dépendances éventuelles sans les inventer. "
                 "Propose une solution et un test mesurable hors production."
             ) if limit else ""
+            case = capacity_case(query) if limit else None
+            self.capacity_summary = case.summary() if case else ""
+            if limit and self.capacity_summary:
+                self._contexte_tour = (
+                    f"\n\n[Bilan horaire calculé] {self.capacity_summary} "
+                    f"Résume en {limit - 2} phrases de 25 mots sans titre. Compare les capacités "
+                    "avec et sans renfort, justifie le coût minimal, donne le risque et le test "
+                    "indiqué. Garde strictement le flux annoncé, aucun autre scénario."
+                )
             self.memory.ancrer_contexte_tour(self._contexte_tour)
             prompt = load_prompt_file("base.md") + (
                 "\nÉtude de cas sans outil. Distingue faits et hypothèses. "
@@ -2165,6 +2176,7 @@ class Orchestrator(GardesMixin):
         self.auto_collaboration = False
         self.standalone_case = False
         self.brief_case = False
+        self.capacity_summary = ""
         try:
             self._run_tour(user_input)
         finally:
