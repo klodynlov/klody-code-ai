@@ -819,6 +819,8 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         router.classify.assert_not_called()
         assert [c["model"] for c in calls] == ["qwen4", "nano"]
         assert all(not c.get("tools") for c in calls)
+        assert calls[0]["extra_headers"] == {"X-Klody-Review": "nano"}
+        assert "extra_headers" not in calls[1]
         assert calls[0]["messages"][-1]["content"].startswith(q + "\n\n[Format de la collaboration]")
         assert json.loads(calls[1]["messages"][-1]["content"]) == {
             "question": q, "réponse": "Résultat",

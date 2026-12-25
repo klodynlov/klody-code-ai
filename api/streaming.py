@@ -103,6 +103,11 @@ def make_stream_api(
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # Indice local sans contenu. Seul Core décide si la préparation tient en RAM.
+        if (modele == "qwen4" and not silent and not tools and experts.enabled()
+                and (getattr(orch, "auto_collaboration", False) is True
+                     or getattr(orch, "manual_collaboration", False) is True)):
+            params["extra_headers"] = {"X-Klody-Review": "nano"}
         extra_body: dict = {}
         if config.LLM_REPETITION_PENALTY > 1.0:
             extra_body["repetition_penalty"] = config.LLM_REPETITION_PENALTY

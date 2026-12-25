@@ -45,3 +45,12 @@ Mesurer depuis l’envoi jusqu’à l’événement `done`, vérifier les deux r
 ## Banc numérique local
 
 Lancer `python -m bench.collaboration /chemin/prive/essai.jsonl` sur un Core local libre. Utiliser un fichier neuf pour une nouvelle série. Réutiliser le même chemin reprend une série interrompue. Le fichier contient les sorties visibles, les temps et les compteurs. Les 50 brouillons sont produits en bloc puis relus par Nano pour éviter les permutations de modèles. Le score strict exige du JSON brut. Le score numérique accepte aussi un unique bloc Markdown. Cette mesure isolée ne donne ni la latence du chat ni la qualité des réponses ouvertes.
+
+### Transition vers la relecture
+
+Quand le chat local a choisi Collaboration en Auto ou manuellement, il ajoute
+`X-Klody-Review: nano` à la requête visible de Qwen 4 sans outils. Le signal
+ne contient aucun texte de la conversation. Klody Core peut alors préparer une
+partie de Nano pendant la rédaction, si la mémoire le permet. Un ancien Core
+ignore cet en-tête. Le second avis attend toujours la fin du brouillon et
+conserve les mêmes consignes, le même contexte et les mêmes budgets.
