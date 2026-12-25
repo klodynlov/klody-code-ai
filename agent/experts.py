@@ -43,16 +43,20 @@ def selection(choice: str) -> str:
     return choice
 
 
-def automatic(code: bool, difficulty: str) -> str | None:
-    """Confirmer l'alias auprès du gateway sans charger de poids ni suivre de redirection."""
+def automatic(code: bool, difficulty: str, *, allow_review: bool = False) -> str | None:
+    """Choisir un alias ou la collaboration, uniquement si le chat peut relire."""
     if not enabled():
         return None
     target = "muse" if code else "nano" if difficulty == "hard" else "qwen4"
     try:
         r = httpx.get(config.LLM_BASE_URL.rstrip("/") + "/models", timeout=1.5, trust_env=False)
         r.raise_for_status()
-        if any(row.get("id") == target and row.get("owned_by") == "klody-core"
-               for row in r.json()["data"]):
+        available = {
+            row.get("id") for row in r.json()["data"] if row.get("owned_by") == "klody-core"
+        }
+        if allow_review and difficulty == "hard" and {"qwen4", "nano"} <= available:
+            return COLLAB
+        if target in available:
             return target
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         return None

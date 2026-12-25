@@ -914,10 +914,10 @@ async def websocket_endpoint(ws: WebSocket):
                 # SON itération, pas la dernière (correctness + silence B023).
                 def run_agent(orch=orch, user_text=user_text, memory=memory, mode=run_model):
                     try:
-                        collaboration = mode == experts.COLLAB and experts.enabled()
-                        previous = memory.messages[-1] if collaboration and memory.messages else None
+                        previous = memory.messages[-1] if memory.messages else None
                         orch.run(user_text)
-                        if (collaboration and not stop_flag[0] and memory.messages
+                        collaboration = mode == experts.COLLAB or orch.auto_collaboration is True
+                        if (collaboration and experts.enabled() and not stop_flag[0] and memory.messages
                                 and memory.messages[-1] is not previous):
                             review_answer(orch, user_text)
                     except StopGeneration:
@@ -1172,6 +1172,9 @@ def review_answer(orch: Orchestrator, question: str) -> None:
         return
     emit = orch._emit
     emit({"type": "thinking"})
+    # Un repli vers le généraliste ne doit jamais être présenté comme un avis de Nano.
+    auto_expert = orch.llm.auto_expert
+    orch.llm.auto_expert = False
     try:
         orch.llm.switch_to("nano", config.LLM_BASE_URL, config.LLM_API_KEY)
         review, calls = orch.llm.stream_chat([
@@ -1191,9 +1194,10 @@ def review_answer(orch: Orchestrator, question: str) -> None:
         raise
     except Exception:
         logger.warning("Relecture Nano indisponible", exc_info=True)
-        emit({"type": "assistant", "content": "Relecture indisponible. Réponse de Qwen conservée."})
+        emit({"type": "assistant", "content": "Relecture indisponible. Réponse initiale conservée."})
         return
     finally:
+        orch.llm.auto_expert = auto_expert
         orch.llm.switch_to("qwen4", config.LLM_BASE_URL, config.LLM_API_KEY)
     note = "**Vérification par Mistral 5 Nano**\n\n" + review.strip()
     last["content"] = draft + "\n\n" + note
@@ -1221,6 +1225,7 @@ def _build_streaming_orchestrator(
     orch = Orchestrator(memory)
     orch.llm.model = model
     orch._pinned_model = model if pinned else None
+    orch.allow_review = not pinned
 
     def _put(event: dict) -> None:
         asyncio.run_coroutine_threadsafe(queue.put(event), loop)
@@ -1355,7 +1360,10 @@ def _build_streaming_orchestrator(
                 "max_iterations": max_iter,
                 "use_planner": decision.use_planner,
                 "use_best_of_n": decision.use_best_of_n,
-                "reasoning": decision.reasoning,
+                "reasoning": (
+                    f"{experts.COLLAB} · {decision.reasoning}" if orch.auto_collaboration
+                    else decision.reasoning
+                ),
             }})
     orch._display_routing = display_routing_api
 

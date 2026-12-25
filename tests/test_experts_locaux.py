@@ -110,3 +110,57 @@ def test_relecture_interruption_et_repli():
     review_answer(orch, "question")
     assert orch.memory.messages[0]["content"] == "réponse"
     orch.memory.save.assert_not_called()
+
+
+@pytest.mark.parametrize("task", ["explain", "feature"])
+def test_collaboration_auto_par_tour(monkeypatch, task):
+    response = Mock()
+    response.json.return_value = {"data": [
+        {"owned_by": "klody-core", "id": key} for key in ("qwen4", "nano", "muse")
+    ]}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=response))
+    o = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+    o.llm = Mock(model="brain")
+    o.last_routing = SimpleNamespace(difficulty="hard")
+    o._pinned_model = None
+    o.allow_review = True
+    o._route_model(task)
+    assert o.auto_collaboration and not o._code_model_active
+    assert o.llm.switch_to.call_args.args[0] == "qwen4"
+    o._route_model(task, force_generalist=True)
+    assert not o.auto_collaboration
+    o._route_model(task)
+    assert o.auto_collaboration
+    o.last_routing.difficulty = "medium"
+    o._route_model(task)
+    assert not o.auto_collaboration
+    assert o.llm.switch_to.call_args.args[0] == ("muse" if task == "feature" else "qwen4")
+    o.last_routing.difficulty = "hard"
+    o._pinned_model = "qwen4"
+    o._route_model(task)
+    assert not o.auto_collaboration
+
+
+def test_collaboration_exige_deux_alias_locaux(monkeypatch):
+    response = Mock()
+    response.json.return_value = {"data": [
+        {"owned_by": "other", "id": "qwen4"}, {"owned_by": "klody-core", "id": "nano"},
+    ]}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=response))
+    assert experts.automatic(False, "hard", allow_review=True) == "nano"
+    response.json.return_value["data"][0]["owned_by"] = "klody-core"
+    assert experts.automatic(False, "hard") == "nano"
+    assert experts.automatic(False, "hard", allow_review=True) == experts.COLLAB
+
+
+def test_relecture_auto_sans_substitution():
+    orch = Mock()
+    orch.memory.messages = [{"role": "assistant", "content": "première réponse"}]
+    orch.llm.auto_expert = True
+    orch.llm.stream_chat.side_effect = ValueError()
+    flags = []
+    orch.llm.switch_to.side_effect = lambda *_: flags.append(orch.llm.auto_expert)
+    review_answer(orch, "question")
+    assert flags == [False, True]
+    assert orch.memory.messages[-1]["content"] == "première réponse"
+    assert "indisponible" in orch._emit.call_args.args[0]["content"]

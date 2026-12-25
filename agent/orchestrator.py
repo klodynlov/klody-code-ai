@@ -231,6 +231,10 @@ _FICHIER_PRODUIT_TOOLS = _PRODUCING_TOOLS - {"run_in_sandbox"}
 
 
 class Orchestrator(GardesMixin):
+    # Seul le chat WebSocket sait lancer puis enregistrer une deuxième passe.
+    allow_review: bool = False
+    auto_collaboration: bool = False
+
     # État du garde « décisions du projet jamais ouvertes », remis à neuf par
     # run() (cf. _should_force_doc_read). Annoté ici plutôt qu'au premier
     # assignement : l'inventaire vaut `None` tant qu'il n'a pas été balayé, ce que
@@ -408,6 +412,7 @@ class Orchestrator(GardesMixin):
         comme en routage auto) pour un comportement identique quel que soit le
         chemin d'accès au coder.
         """
+        self.auto_collaboration = False
         self._code_model_active = False
         self.llm.auto_expert = False
         if self._pinned_model:
@@ -419,11 +424,14 @@ class Orchestrator(GardesMixin):
         if experts.enabled() and self.llm.model in (LLM_MODEL, CODE_MODEL, *experts.LABELS):
             code = task_type in _CODE_TASK_TYPES
             difficulty = getattr(self.last_routing, "difficulty", "")
-            chosen = None if force_generalist else experts.automatic(code, difficulty)
+            chosen = None if force_generalist else experts.automatic(
+                code, difficulty, allow_review=self.allow_review,
+            )
             if chosen:
-                self.llm.switch_to(chosen, LLM_BASE_URL, LLM_API_KEY)
+                self.llm.switch_to(experts.selection(chosen), LLM_BASE_URL, LLM_API_KEY)
+                self.auto_collaboration = chosen == experts.COLLAB
                 self.llm.auto_expert = True
-                self._code_model_active = code
+                self._code_model_active = chosen == "muse"
                 return
             if self.llm.model in experts.LABELS:
                 self.llm.switch_to(LLM_MODEL, LLM_BASE_URL, LLM_API_KEY)
@@ -2123,6 +2131,7 @@ class Orchestrator(GardesMixin):
         message suivant partait avec `tool_choice="required"` dès l'itération 1
         et quatre gardes désactivés (audit du 2026-09-27, reproduit).
         """
+        self.auto_collaboration = False
         try:
             self._run_tour(user_input)
         finally:
@@ -2231,7 +2240,6 @@ class Orchestrator(GardesMixin):
                     decision = self.router.classify(user_input)
                     self.last_routing = decision
                 max_iter = min(decision.max_iterations, MAX_ITERATIONS)
-                self._display_routing(decision, max_iter)
                 task_type_for_prompt = decision.task_type
                 # Skill interactif (QCM) : actif dès que le skill how-to routé #1
                 # est interactif, QUEL QUE SOIT le task_type. Une demande de
@@ -2254,6 +2262,7 @@ class Orchestrator(GardesMixin):
                     decision.task_type,
                     force_generalist=self._interactive_skill_active,
                 )
+                self._display_routing(decision, max_iter)
                 self._max_tokens = MAX_TOKENS_PAR_TYPE.get(
                     decision.task_type, MAX_TOKENS_DEFAULT,
                 )
