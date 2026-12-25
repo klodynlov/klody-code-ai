@@ -424,3 +424,31 @@ def test_arret_et_erreur_transport_sans_double_generation(monkeypatch):
     orch.llm.stream_chat.assert_called_once()
     assert orch.memory.messages[-1]["content"] == "x" * 600
     orch.memory.save.assert_not_called()
+
+
+@pytest.mark.parametrize("mode,model,tools,silent,expected", [
+    ("auto", "qwen4", None, False, True),
+    ("manual", "qwen4", [], False, True),
+    ("solo", "qwen4", None, False, False),
+    ("auto", "qwen4", [{"type": "function"}], False, False),
+    ("auto", "qwen4", None, True, False),
+    ("auto", "nano", None, False, False),
+    ("auto", "muse", None, False, False),
+    ("remote", "qwen4", None, False, False),
+])
+def test_signal_transition_nano(monkeypatch, mode, model, tools, silent, expected):
+    from api.streaming import make_stream_api
+
+    if mode == "remote":
+        monkeypatch.setattr(config, "LLM_BASE_URL", "https://example.org/v1")
+    orch = Mock()
+    orch.auto_collaboration = mode in ("remote", "auto")
+    orch.manual_collaboration = mode == "manual"
+    orch.llm.model = model
+    orch.llm.total_tokens = 0
+    create = orch.llm.client.chat.completions.create
+    create.return_value = iter([])
+    make_stream_api(orch, lambda _: None, None)([], tools=tools, silent=silent)
+    params = create.call_args.kwargs
+    assert params.get("extra_headers") == ({"X-Klody-Review": "nano"} if expected else None)
+    assert params["max_tokens"] == 8192
