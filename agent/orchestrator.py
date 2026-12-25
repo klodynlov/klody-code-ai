@@ -748,14 +748,7 @@ class Orchestrator(GardesMixin):
             self.capacity_summary = case.summary() if case and (limit or self.hourly_plan) else ""
             if self.hourly_plan:
                 self.brief_case = True
-                self._contexte_tour = (
-                    f"\n\n[Plan horaire calculé] {self.capacity_summary} "
-                    "Le tableau avec les chiffres, le coût et le contrôle sera joint automatiquement. "
-                    "Ta seule tâche est de formuler une recommandation opérationnelle en deux phrases "
-                    "courtes sans chiffre ni titre. Cite le risque si le planning n’est pas respecté "
-                    "et le contrôle à effectuer sur le terrain. Ne discute ni le calcul ni la marge "
-                    "et n’ajoute aucune ressource au plan."
-                )
+                self._contexte_tour = ""
             elif limit and self.capacity_summary:
                 self._contexte_tour = (
                     f"\n\n[Bilan horaire calculé] {self.capacity_summary} "
@@ -2433,6 +2426,9 @@ class Orchestrator(GardesMixin):
                 )
 
             messages = self.memory.get_messages_for_api()
+            if self.hourly_plan and iteration == 0 and messages and messages[-1]["role"] == "user":
+                # L’énoncé intégral reste en mémoire et part à Nano pour la vérification.
+                messages = [*messages[:-1], {"role": "user", "content": self.hourly_plan.briefing()}]
 
             # Best-of-N (Roadmap v2 #7) : 1ère itération des tâches hard, où la
             # stratégie initiale est critique. Désactivé quand le coder dédié

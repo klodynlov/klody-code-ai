@@ -29,6 +29,20 @@ class HourlyPlan:
         checks = self.rows if self.hourly else self.rows[-1:]
         return all(row.queue == 0 for row in checks)
 
+    def briefing(self) -> str:
+        """Confier la recommandation à Qwen sans lui faire recalculer le planning."""
+        risk = (
+            "Si le débit réel est inférieur au débit prévu, la file risque de dépasser la prévision."
+            if self.feasible
+            else "Le planning ne suffit pas pour respecter l’objectif, il faut signaler le retard prévu au responsable."
+        )
+        return (
+            "Rédige un seul paragraphe opérationnel pour le responsable de site. Une seule version "
+            "en deux phrases courtes, sans introduction, titre, calcul ni ajout. "
+            f"{risk} À chaque fin d’heure, comparer le volume de {self.unit} traité et la file réelle "
+            "aux valeurs du tableau, puis signaler tout écart. Aucune modification des effectifs ou du planning."
+        )
+
     def summary(self) -> str:
         goal = "file nulle à chaque relevé" if self.hourly else "file nulle au dernier relevé"
         status = (

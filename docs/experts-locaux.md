@@ -112,6 +112,8 @@ Le coût affiché dans ce cas correspond au plan de secours.
   sont facultatives. En cas d’ambiguïté, de tarif variable, de pause ou de durée
   minimale de mobilisation, Klody conserve le traitement habituel.
 
-Le tableau est calculé localement et joint au brouillon avant le second avis.
+Qwen reçoit le diagnostic de faisabilité et la consigne de contrôle pour rédiger
+le conseil de terrain. Le tableau est calculé localement et joint au brouillon
+avant le second avis. Nano reçoit l’énoncé original, le bilan et le brouillon.
 Il reste en mémoire si Nano est indisponible. Le profil de relecture concise
 s’applique au plan même quand le brouillon dépasse 600 caractères.

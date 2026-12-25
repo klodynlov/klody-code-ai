@@ -837,12 +837,14 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         prompt = calls[0]["messages"][-1]["content"]
         options = calls[0]["extra_body"]["chat_template_kwargs"]
         if logistique:
-            tag = "Plan horaire calculé" if logistique == "phases" else "Bilan horaire calculé"
-            assert prompt.startswith(q + f"\n\n[{tag}]")
+            if logistique == "phases":
+                assert "volume de colis" in prompt and "175 €" not in prompt
+            else:
+                assert prompt.startswith(q + "\n\n[Bilan horaire calculé]") and "96 €" in prompt
             assert options == {"enable_thinking": False, "reasoning_effort": "off"}
             assert calls[0]["temperature"] == 0.0
             cost = "175 €" if logistique == "phases" else "96 €"
-            assert cost in prompt and cost in calls[1]["messages"][0]["content"]
+            assert cost in calls[1]["messages"][0]["content"]
             tables = [e["content"] for e in events if e["type"] == "assistant"
                       and "| H1 |" in e.get("content", "")]
             assert len(tables) == int(logistique == "phases")
