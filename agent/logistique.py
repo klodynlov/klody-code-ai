@@ -1,4 +1,4 @@
-"""Bilan horaire exact pour les études de capacité à flux constant."""
+"""Bilan horaire exact pour les études de capacité à flux constant ou par phases."""
 
 from __future__ import annotations
 
@@ -6,10 +6,26 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from agent.plan_horaire import HourlyPlan, plan_hours
+
 _NUMBERS = {
     word: n
     for n, word in enumerate(
-        ["zero", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze"]
+        [
+            "zero",
+            "un",
+            "deux",
+            "trois",
+            "quatre",
+            "cinq",
+            "six",
+            "sept",
+            "huit",
+            "neuf",
+            "dix",
+            "onze",
+            "douze",
+        ]
     )
 }
 _NUMBERS["une"] = 1
@@ -30,7 +46,7 @@ _FLOW = re.compile(
 _OUTAGE = re.compile(
     rf"(?P<loss>{_NUMBER}) (?P<resource>{_RESOURCE}) "
     rf"(?:(?:tombe|tombent) en panne|(?:(?:est|sont) )?(?:en panne|absent[e]?s?|indisponibles?)) "
-    rf"(?:(?:pendant|durant|pour) )?(?P<hours>{_NUMBER}) (?:heures?|h)"
+    rf"(?:(?:pendant|durant|pour) )?(?P<hours>{_NUMBER}) *(?:heures?|h)"
 )
 _SUPPORT = re.compile(
     rf"(?P<offer>un|chaque) renfort (?:de|traite|apporte|a) {_RATE} "
@@ -38,10 +54,34 @@ _SUPPORT = re.compile(
 )
 
 
+_DURATION = rf"(?P<hours>{_NUMBER}) *(?:heures?|h)"
+_INITIAL = re.compile(
+    rf"(?:file initiale|stock initial|retard initial) (?:de )?(?P<size>[0-9]{{1,6}}) (?P<unit>{_UNIT})"
+)
+_DELAY = re.compile(
+    rf"(?:(?:les )?renforts (?:sont )?(?:disponibles|arrivent) apres |"
+    rf"(?:le )?renfort (?:est )?(?:disponible|arrive) apres |delai de renfort de ){_DURATION}"
+)
+_LIMIT = re.compile(
+    rf"(?:maximum|au plus) (?P<size>{_NUMBER}) renforts? (?:par heure|simultanement)"
+)
+_DEADLINE = re.compile(
+    rf"(?:file nulle|file vide|aucun retard|resorber (?:la file|le retard)) "
+    rf"(?:a la fin des |au bout de |en |apres ){_DURATION}"
+)
+_EACH = re.compile(
+    r"(?:aucune attente|file nulle|file vide|aucun retard) (?:a chaque heure|chaque heure|en fin de chaque heure|a chaque releve horaire)"
+)
+_PERIOD = rf" (?:pendant|durant|sur) {_DURATION}"
+_FIRST_PHASE = re.compile(_FLOW.pattern + _PERIOD)
+_PHASE = re.compile(_RATE + _PERIOD)
+_MAX_HOURS = 24
+
+
 # Une contrainte supplémentaire, même sans chiffres, invalide le raccourci.
 _TOPIC = (
     r"(?:les risques|la capacite|le cout(?: minimal)?|les contraintes|les dependances|"
-    r"la marge|le deficit|le nombre de renforts)(?: pour eviter tout retard)?"
+    r"la marge|le deficit|le nombre de renforts|la file|le planning horaire)(?: pour eviter tout retard)?"
     r"|(?:propose )?(?:une strategie|un plan|le plan) de validation(?: chiffree?)?"
 )
 _INSTRUCTION = re.compile(
@@ -88,24 +128,75 @@ def _int(value: str) -> int:
     return int(value) if value.isdigit() else _NUMBERS[value]
 
 
-def capacity_case(query: str) -> Capacity | None:
-    """Reconnaître quatre données complètes et cohérentes, sinon ne rien déduire."""
+def _hourly_case(
+    case: Capacity, found: dict[str, re.Match[str]], flows: list[int], single: bool
+) -> HourlyPlan | None:
+    if ("deadline" in found) == ("each" in found):
+        return None  # Délai final et contrainte à chaque heure ne sont pas interchangeables.
+    horizon = _int(found["deadline"]["hours"]) if "deadline" in found else len(flows) or case.hours
+    if not 0 < horizon <= _MAX_HOURS or (flows and horizon != len(flows)):
+        return None
+    if "initial" in found and found["initial"]["unit"] != case.unit:
+        return None
+    limit = _int(found["limit"]["size"]) if "limit" in found else None
+    if limit == 0 or (single and limit not in (None, 1)):
+        return None
+    return plan_hours(
+        unit=case.unit,
+        initial=int(found["initial"]["size"]) if "initial" in found else 0,
+        flows=flows or [case.flow] * horizon,
+        bases=[
+            (case.count - (case.loss if i < case.hours else 0)) * case.rate for i in range(horizon)
+        ],
+        boost=case.boost,
+        price=case.price,
+        delay=_int(found["delay"]["hours"]) if "delay" in found else 0,
+        limit=1 if single else limit,
+        hourly="each" in found,
+    )
+
+
+def capacity_case(query: str) -> Capacity | HourlyPlan | None:
+    """Ne calculer que si toutes les données et contraintes sont reconnues."""
     if len(query) > 1600:
         return None
-    # Garder les opérateurs et signes tels que ≥ ou − lors du retrait des accents.
     decomposed = unicodedata.normalize("NFD", query.lower().replace("€", " eur"))
     text = "".join(c for c in decomposed if not unicodedata.combining(c))
     text = " ".join(text.split())
+    text = re.sub(r"\b(flux|demande|file initiale|stock initial) *: *", r"\1 ", text)
+    text = re.sub(r"\bobjectif *: *", "", text)
+    text = re.sub(r", *puis ", " puis ", text)
     found: dict[str, re.Match[str]] = {}
+    flows: list[int] = []
     for part in re.split(r"[.,;:!?]| et (?:dispose de |possede )", text):
         part = part.strip()
-        if not part:
+        if not part or _INSTRUCTION.fullmatch(part):
+            continue
+        segments = part.split(" puis ")
+        first = _FIRST_PHASE.fullmatch(segments[0])
+        if first:
+            if "flow" in found:
+                return None
+            found["flow"] = first
+            for i, segment in enumerate(segments):
+                phase = first if i == 0 else _PHASE.fullmatch(segment)
+                if not phase or phase["unit"] != first["unit"]:
+                    return None
+                duration = _int(phase["hours"])
+                if not 0 < duration <= _MAX_HOURS - len(flows):
+                    return None
+                flows.extend([int(phase["rate"])] * duration)
             continue
         for key, pattern in (
             ("cap", _CAPACITY),
             ("flow", _FLOW),
             ("out", _OUTAGE),
             ("add", _SUPPORT),
+            ("initial", _INITIAL),
+            ("delay", _DELAY),
+            ("limit", _LIMIT),
+            ("deadline", _DEADLINE),
+            ("each", _EACH),
         ):
             match = pattern.fullmatch(part)
             if match:
@@ -114,9 +205,8 @@ def capacity_case(query: str) -> Capacity | None:
                 found[key] = match
                 break
         else:
-            if not _INSTRUCTION.fullmatch(part):
-                return None
-    if len(found) != 4:
+            return None
+    if not {"cap", "flow", "out", "add"} <= found.keys():
         return None
     cap, flow, out, add = (found[k] for k in ("cap", "flow", "out", "add"))
     if len({m["unit"] for m in (cap, flow, add)}) != 1:
@@ -135,11 +225,15 @@ def capacity_case(query: str) -> Capacity | None:
     )
     if case.count > 1 and " chacun" not in cap[0] and " a " not in cap[0]:
         return None  # Débit de groupe ou par ressource ?
+    if not 0 < case.loss <= case.count or not case.hours:
+        return None
+    if flows or len(found) > 4:
+        if "deadline" in found and "eviter tout retard" in text:
+            return None
+        return _hourly_case(case, found, flows, add["offer"] == "un")
     gap = case.flow - (case.count - case.loss) * case.rate
     if (
-        not 0 < case.loss <= case.count
-        or not case.hours
-        or gap <= 0
+        gap <= 0
         or case.flow > case.count * case.rate
         or (gap > case.boost and add["offer"] == "un")
     ):
