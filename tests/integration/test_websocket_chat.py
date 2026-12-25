@@ -778,6 +778,7 @@ def test_collaboration_auto_puis_question_simple_et_pin(chat_client, monkeypatch
 
 @pytest.mark.parametrize("manual", [False, True])
 def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
+    monkeypatch.setattr("config.THINKING_BUDGET_FORWARD", True)
     from unittest.mock import Mock
 
     import httpx
@@ -822,7 +823,11 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         assert json.loads(calls[1]["messages"][-1]["content"]) == {
             "question": q, "réponse": "Résultat",
         }
-        assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "low"
+        assert "thinking_budget" not in calls[0].get("extra_body", {})
+        assert calls[1]["extra_body"]["chat_template_kwargs"] == {"reasoning_effort": "low"}
+        assert calls[1]["extra_body"]["thinking_budget"] == 896
+        assert calls[1]["temperature"] == 0.0
+        assert calls[1]["max_tokens"] == 8192
         assert any("Vérification par Mistral" in e.get("content", "") for e in events)
         calls.clear()
         q2 = "Analyse les dépendances de mon projet et justifie chaque point."
@@ -832,6 +837,7 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual):
         assert calls[0]["tools"]
         assert any("Vérification par Mistral" in m["content"] for m in calls[0]["messages"])
         assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "high"
+        assert "thinking_budget" not in calls[1]["extra_body"]
 
 
 def test_indice_auto_unique_sans_brouillon(chat_client, monkeypatch):
