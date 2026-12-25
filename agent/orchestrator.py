@@ -213,8 +213,8 @@ from agent.orchestrateur.routage import (
     _skill_is_interactive,
 )
 from agent.profiler import get_profiler
-from agent.prompts import compose_system_prompt
-from agent.router import TYPES_QUI_ECRIVENT
+from agent.prompts import compose_system_prompt, load_prompt_file
+from agent.router import TYPES_QUI_ECRIVENT, short_answer_limit, standalone_analysis
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +233,9 @@ _FICHIER_PRODUIT_TOOLS = _PRODUCING_TOOLS - {"run_in_sandbox"}
 class Orchestrator(GardesMixin):
     # Seul le chat WebSocket sait lancer puis enregistrer une deuxième passe.
     allow_review: bool = False
+    manual_collaboration: bool = False
+    standalone_case: bool = False
+    brief_case: bool = False
     auto_collaboration: bool = False
 
     # État du garde « décisions du projet jamais ouvertes », remis à neuf par
@@ -719,6 +722,32 @@ class Orchestrator(GardesMixin):
         # dans les DEUX modes — y compris coder-slim, car les tâches de code (donc
         # le besoin de savoir QUELS fichiers toucher) y sont justement routées.
         progressive = getattr(self, "_context_routing_enabled", False) is True
+        if getattr(self, "standalone_case", False) is True and query:
+            # L'énoncé est autonome. Conserver la base locale et toute la conversation,
+            # sans recherche dans le dépôt, schémas MCP ni consignes d'exécution.
+            self._active_tools = []
+            self._injected_skill_slugs = []
+            limit = short_answer_limit(query)
+            self.brief_case = limit is not None
+            self._contexte_tour = (
+                "\n\n[Format de la collaboration] Le relecteur complétera la réponse. "
+                f"Rédige ta partie en {limit - 2} phrases courtes de 25 mots environ, "
+                "sans titre ni liste. "
+                "Chiffre le minimum nécessaire pour respecter toutes les contraintes. "
+                "Explique le risque et les dépendances éventuelles sans les inventer. "
+                "Propose une solution et un test mesurable hors production."
+            ) if limit else ""
+            self.memory.ancrer_contexte_tour(self._contexte_tour)
+            prompt = load_prompt_file("base.md") + (
+                "\nÉtude de cas sans outil. Distingue faits et hypothèses. "
+                "Justifie les chiffres. Ne suppose pas de données absentes."
+            )
+            system = {"role": "system", "content": prompt, "timestamp": None}
+            if self.memory.messages and self.memory.messages[0].get("role") == "system":
+                self.memory.messages[0] = system
+            else:
+                self.memory.messages.insert(0, system)
+            return
         if progressive:
             query = self._prepare_context(query)
         # External-app tasks do not need the source tree of Klody itself.
@@ -2132,6 +2161,8 @@ class Orchestrator(GardesMixin):
         et quatre gardes désactivés (audit du 2026-09-27, reproduit).
         """
         self.auto_collaboration = False
+        self.standalone_case = False
+        self.brief_case = False
         try:
             self._run_tour(user_input)
         finally:
@@ -2232,12 +2263,17 @@ class Orchestrator(GardesMixin):
                     self.last_routing is not None
                     and _is_continuation(user_input)
                 )
+                direct = None
+                if (not is_continuation and (self.allow_review or self.manual_collaboration)
+                        and experts.enabled() and not getattr(self.memory, "plan", None)
+                        and not any(m["role"] in ("assistant", "tool") for m in self.memory.messages)):
+                    direct = standalone_analysis(user_input)
                 if is_continuation:
                     decision = self.last_routing
                     logger.info("Router : continuation détectée → réutilise %s/%s",
                                 decision.difficulty, decision.task_type)
                 else:
-                    decision = self.router.classify(user_input)
+                    decision = direct or self.router.classify(user_input)
                     self.last_routing = decision
                 max_iter = min(decision.max_iterations, MAX_ITERATIONS)
                 task_type_for_prompt = decision.task_type
@@ -2261,6 +2297,11 @@ class Orchestrator(GardesMixin):
                 self._route_model(
                     decision.task_type,
                     force_generalist=self._interactive_skill_active,
+                )
+                self.standalone_case = (
+                    direct is not None and not self._interactive_skill_active
+                    and (self.auto_collaboration or self.manual_collaboration)
+                    and self.llm.model == "qwen4"
                 )
                 self._display_routing(decision, max_iter)
                 self._max_tokens = MAX_TOKENS_PAR_TYPE.get(
@@ -2441,6 +2482,8 @@ class Orchestrator(GardesMixin):
                     )
                     break
 
+            if getattr(self, "standalone_case", False) is True and tool_calls:
+                raise ValueError("Appel d’outil inattendu pendant une analyse sans outil")
             if tool_calls:
                 self.memory.add_tool_call_message([
                     {

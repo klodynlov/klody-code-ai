@@ -173,6 +173,60 @@ def _decide_strategy(difficulty: Difficulty, task_type: TaskType) -> dict:
     }
 
 
+def short_answer_limit(prompt: str) -> int | None:
+    text = normalize(prompt)
+    number = re.search(r"\b([4-8]) (?:phrases|sentences)\b", text)
+    if number:
+        return int(number[1])
+    if re.search(r"\b(?:en bref|briefly|brievement|reponse courte|en quelques phrases)\b", text):
+        return 5
+    return None
+
+
+def standalone_analysis(prompt: str) -> RoutingDecision | None:
+    """Cas d'étude autonome et multi-critères. En cas de doute, garder le routeur."""
+    if len(prompt) > 1600:
+        return None
+    text = " ".join(normalize(prompt.replace("’", "'")).split())
+    # Ne pas confondre « sans outil externe » avec un refus de tous les outils.
+    if not re.search(
+        r"(?:^|[.,;!?] )(?:sans (?:(?:appeler|utiliser) (?:d'|les )?|aucun )?"
+        r"outils?|without (?:using )?(?:any )?tools?)(?=[.,;:!?]|$)", text,
+    ) and not re.match(
+        r"^sans [^.!?;]{1,80} ni (?:appeler|utiliser) d'outils?(?=[.,;:!?]|$)", text,
+    ):
+        return None
+    if not re.search(
+        r"\b(?:cas (?:fictif|hypothetique|theorique)|scenario (?:fictif|hypothetique)"
+        r"|exercice theorique|hypothetical (?:scenario|case)|fictional scenario"
+        r"|(?:uniquement|seulement) (?:sur |a partir de )?(?:ces|les) donnees)\b", text,
+    ):
+        return None
+    if not re.search(r"\b(?:analyse[rz]?|compare[rz]?|evalue[rz]?|analyze|evaluate)\b", text):
+        return None
+    if matches(text, (
+        "code", "script", "python", "sql", "fichier joint", "piece jointe", "depot",
+        "mon projet", "notre projet", "medical", "juridique", "securite", "investissement",
+        "questionnaire", "qcm", "demontre", "preuve", "proof", "security",
+    )) or "```" in prompt:
+        return None
+    criteria = (
+        ("risque", "risques", "risk", "risks", "panne", "failure"),
+        ("cout", "couts", "budget", "cost", "capacite", "capacity", "dimensionnement"),
+        ("contraintes", "dependances", "constraints", "dependencies"),
+        ("strategie", "plan", "architecture", "strategy", "solution"),
+        ("validation", "tests", "verification", "monitoring"),
+    )
+    if sum(matches(text, group) for group in criteria) < 3:
+        return None
+    return RoutingDecision(
+        difficulty="hard", task_type="explain",
+        reasoning=("Étude de cas sans outil, vérification concise" if short_answer_limit(prompt)
+                   else "Étude de cas sans outil, vérification approfondie"),
+        **_decide_strategy("hard", "explain"),
+    )
+
+
 # --- Prompts du Router ------------------------------------------------------ #
 
 _ROUTER_SYSTEM = """\

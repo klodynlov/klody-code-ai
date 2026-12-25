@@ -1,6 +1,7 @@
 """Experts locaux du chat. Les autres clients du modèle partagé restent inchangés."""
 from __future__ import annotations
 
+from threading import Lock
 from urllib.parse import urlsplit
 
 import config
@@ -93,3 +94,35 @@ def review_blocked() -> bool | None:
         return active + workers["nano"]["est_ram_gb"] > state["budget_gb"]
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         return None
+
+
+_preload_lock = Lock()
+
+
+def warm_collaboration() -> None:
+    """Préparer le premier modèle pendant la saisie, uniquement sur Core au repos."""
+    from agent.journal_client import en_tetes
+
+    base = config.LLM_BASE_URL.rstrip("/")
+    if not enabled() or not base.endswith("/v1") or not _preload_lock.acquire(blocking=False):
+        return
+    try:
+        status = httpx.get(base[:-3] + "/healthz", timeout=0.5, trust_env=False)
+        status.raise_for_status()
+        state = status.json()
+        workers = state["workers"]
+        if (not {"qwen4", "nano"} <= workers.keys() or state["resident_gb"] != 0
+                or any(w["running"] or w["inflight"] for w in workers.values())):
+            return
+        # Requête ordinaire soumise aux garde-fous du gateway, sans données du chat.
+        httpx.post(
+            base + "/chat/completions",
+            headers={**en_tetes(), "X-Klody-Source": "system"},
+            json={"model": "qwen4", "messages": [{"role": "user", "content": "OK"}],
+                  "max_tokens": 1, "stream": False},
+            timeout=15, trust_env=False,
+        ).raise_for_status()
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+        return
+    finally:
+        _preload_lock.release()
