@@ -48,6 +48,7 @@ def test_pointe_et_reprise():
     assert [r.staff for r in plan.rows] == [2, 2, 1, 0, 0]
     assert all(r.queue == 0 for r in plan.rows)
     assert "125 €" in plan.summary()
+    assert "capacité inutilisée [10, 10, 10, 90, 20]" in plan.summary()
     relaxed = parse(POINTE.replace("aucune attente à chaque heure", "file nulle après 5 heures"))
     assert relaxed.feasible
     assert sum(r.staff for r in relaxed.rows) == 2

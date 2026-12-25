@@ -752,8 +752,9 @@ class Orchestrator(GardesMixin):
                     f"\n\n[Plan horaire calculé] {self.capacity_summary} "
                     "Le tableau avec les chiffres, le coût et le contrôle sera joint automatiquement. "
                     "Ta seule tâche est de formuler une recommandation opérationnelle en deux phrases "
-                    "courtes sans aucun chiffre ni titre. Indique si l’objectif est réalisable selon "
-                    "le bilan, puis comment limiter le risque de retard. Aucun calcul ni débit à citer."
+                    "courtes sans chiffre ni titre. Cite le risque si le planning n’est pas respecté "
+                    "et le contrôle à effectuer sur le terrain. Ne discute ni le calcul ni la marge "
+                    "et n’ajoute aucune ressource au plan."
                 )
             elif limit and self.capacity_summary:
                 self._contexte_tour = (

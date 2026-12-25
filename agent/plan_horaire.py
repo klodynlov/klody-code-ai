@@ -46,6 +46,8 @@ class HourlyPlan:
             f"capacité de base {[r.base for r in self.rows]}, "
             f"capacité renforcée {[r.base + r.staff * self.boost for r in self.rows]}, "
             f"renforts de {self.boost}/h {[r.staff for r in self.rows]}, "
+            f"volume traité {[r.done for r in self.rows]}, "
+            f"capacité inutilisée {[r.base + r.staff * self.boost - r.done for r in self.rows]}, "
             f"file après service {[r.queue for r in self.rows]}, "
             f"file sans renfort {[r.unassisted for r in self.rows]}. "
             f"Contrôle sur {len(self.rows)} h, volume initial et entrant "
