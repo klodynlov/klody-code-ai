@@ -13,3 +13,17 @@ Le choix manuel d'un modèle reste prioritaire. Dans le chat, « Collaboration �
 Si Klody Core refuse la relecture pour manque de mémoire, le chat surveille brièvement la charge locale via `GET /healthz` pendant la pause prévue. Si une requête qui empêchait le chargement de Nano se termine, le chat peut réessayer plus tôt. Le nombre de tentatives reste inchangé. En l’absence de conflit détecté ou si la sonde ne répond pas, le délai habituel s’applique. Seul Klody Core décide de l’admission et du déchargement des modèles.
 
 Pour le snapshot Nano équipé de poids MTP, le script de préparation de Klody Core propose `--mtp`. Cette option accélère aussi les appels directs à Nano. Elle garde le raisonnement élevé de la relecture, son contexte et son plafond de génération. Mesurer séparément le temps de démarrage et le débit, puis comparer les corrections sur les mêmes brouillons. Le temps total dépend aussi de la longueur des réponses et de la charge du Mac.
+
+## Collaboration et études de cas sans outil
+
+La sélection manuelle de Collaboration prépare Qwen 4 en arrière-plan si le catalogue local contient les deux experts, que la mémoire réservée est nulle et que tous les moteurs sont arrêtés. Cette requête technique contient seulement « OK » et demande un jeton. Elle passe par les contrôles mémoire de Klody Core. La préparation est facultative et peut occuper la mémoire de Qwen avant le premier message. Le mode Auto ne lance pas cette préparation.
+
+Le chat reconnaît localement certaines analyses autonomes, dès le premier tour, en Auto ou Collaboration. Exemple de demande éligible.
+
+> Sans outil, compare les risques, le coût et le plan de validation de ce cas fictif. Deux sites livrent chacun 90 colis par heure. Le trafic atteint 140 colis par heure et un site peut tomber en panne. Propose une solution en 5 phrases.
+
+Une consigne explicite sans outils, un cas autonome, une demande d’analyse et au moins trois critères sont nécessaires. La voie directe conserve la base locale et la conversation. Elle évite le chargement du modèle de classification et omet le contexte du dépôt, les compétences, la mémoire externe et les schémas d’outils. Les échanges déjà entamés, plans ouverts, questionnaires et choix individuels conservent le parcours habituel.
+
+Pour une synthèse explicitement courte (4 à 8 phrases en chiffres, ou « en bref »), Qwen réserve deux phrases à Nano. Nano utilise le niveau de raisonnement `low` si le brouillon tient en 1 200 caractères. Les autres relectures restent en `high`. Le nombre de phrases est une consigne. Aucune réponse n’est coupée à 30 secondes. Le chargement des poids et la durée du raisonnement peuvent faire dépasser cet objectif.
+
+Mesurer depuis l’envoi jusqu’à l’événement `done`, vérifier les deux réponses en mémoire et compter séparément le temps entre la sélection manuelle et la fin de la préparation. Comparer les résultats chiffrés, les hypothèses, les risques et les conditions de validation sur des questions inédites.

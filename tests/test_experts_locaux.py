@@ -253,3 +253,86 @@ def test_reprise_anticipee_uniquement_pour_la_relecture(monkeypatch, silent, mod
     else:
         pause.assert_not_called()
         clock.sleep.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize("intro", [
+    "Sans outil,", "Sans utiliser d’outils,", "Sans appeler d'outil,",
+    "Sans modifier les fichiers ni appeler d’outil,",
+])
+def test_etude_de_cas_multicritere(intro):
+    from agent.router import standalone_analysis
+
+    decision = standalone_analysis(
+        intro + " évalue ce scénario hypothétique. Compare coûts, risques, contraintes et plan en 5 phrases."
+    )
+    assert decision is not None
+    assert (decision.difficulty, decision.task_type) == ("hard", "explain")
+    assert decision.use_planner and decision.use_best_of_n
+
+
+@pytest.mark.parametrize("text", [
+    "Évalue mon projet, ses dépendances, son architecture et ses risques.",
+    "Sans outil, quelle est la capitale de la Suisse ?",
+    "Sans outil, compare les risques, le budget et la validation de notre projet actuel.",
+    "Sans outil externe, analyse ce cas fictif avec les outils locaux, le coût et les risques.",
+    "Sans outil, compare les risques dans le scénario fictif.",
+    "Sans outil, écris un script de test de charge, de validation et de capacité. Cas fictif.",
+    "Exemple cité : sans outil, analyse ce cas fictif, risques, stratégie et budget.",
+])
+def test_routeur_conserve_en_cas_de_doute(text):
+    from agent.router import standalone_analysis
+
+    assert standalone_analysis(text) is None
+
+
+def test_prechauffage_local_seulement_au_repos(monkeypatch):
+    state = {"resident_gb": 0, "workers": {
+        key: {"running": False, "inflight": 0} for key in ("qwen4", "nano", "brain")
+    }}
+    get = Mock()
+    get.return_value.json.return_value = state
+    post = Mock()
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(httpx, "post", post)
+    for field in ("running", "inflight"):
+        state["workers"]["brain"][field] = 1
+        experts.warm_collaboration()
+        state["workers"]["brain"][field] = 0
+    state["resident_gb"] = 52
+    experts.warm_collaboration()
+    state["resident_gb"] = 0
+    get.side_effect = httpx.ReadTimeout("timeout")
+    experts.warm_collaboration()
+    get.side_effect = None
+    post.assert_not_called()
+    experts.warm_collaboration()
+    post.assert_called_once()
+    assert post.call_args.args == ("http://127.0.0.1:8090/v1/chat/completions",)
+    params = post.call_args.kwargs
+    assert params["json"]["model"] == "qwen4" and params["json"]["max_tokens"] == 1
+    assert params["headers"]["X-Klody-Source"] == "system"
+    assert not params["trust_env"]
+    get.reset_mock()
+    monkeypatch.setattr(config, "LLM_BASE_URL", "https://example.org/v1")
+    experts.warm_collaboration()
+    get.assert_not_called()
+
+
+def test_cas_non_bref_ou_code_relecture_approfondie():
+    from agent.router import short_answer_limit, standalone_analysis
+
+    q = "Sans outil, analyse ce cas fictif avec un budget, des risques et un plan de validation."
+    decision = standalone_analysis(q)
+    assert decision and "approfondie" in decision.reasoning
+    assert short_answer_limit(q) is None
+    assert short_answer_limit(q + " En bref.") == 5
+    assert standalone_analysis(q + " Avec code Python, en 4 phrases.") is None
+    assert standalone_analysis(q + " Sans outil. " + "x" * 1700) is None
+    assert standalone_analysis(q.replace("Sans outil", "Sans outil externe")) is None
+
+    orch = Mock()
+    orch.memory.messages = [{"role": "assistant", "content": "x" * 1201}]
+    orch.brief_case = True
+    orch.llm.stream_chat.return_value = ("avis", None)
+    review_answer(orch, q)
+    assert orch.llm.stream_chat.call_args.kwargs["enable_thinking"] is True
