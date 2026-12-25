@@ -213,6 +213,7 @@ from agent.orchestrateur.routage import (
     _TYPES_ACTIONNABLES,
     _skill_is_interactive,
 )
+from agent.plan_horaire import HourlyPlan
 from agent.profiler import get_profiler
 from agent.prompts import compose_system_prompt, load_prompt_file
 from agent.router import TYPES_QUI_ECRIVENT, RouteCache, short_answer_limit, standalone_analysis
@@ -238,6 +239,7 @@ class Orchestrator(GardesMixin):
     standalone_case: bool = False
     brief_case: bool = False
     capacity_summary: str = ""
+    hourly_plan: HourlyPlan | None = None
     auto_collaboration: bool = False
 
     # État du garde « décisions du projet jamais ouvertes », remis à neuf par
@@ -741,9 +743,19 @@ class Orchestrator(GardesMixin):
                 "Explique le risque et les dépendances éventuelles sans les inventer. "
                 "Propose une solution et un test mesurable hors production."
             ) if limit else ""
-            case = capacity_case(query) if limit else None
-            self.capacity_summary = case.summary() if case else ""
-            if limit and self.capacity_summary:
+            case = capacity_case(query)
+            self.hourly_plan = case if isinstance(case, HourlyPlan) else None
+            self.capacity_summary = case.summary() if case and (limit or self.hourly_plan) else ""
+            if self.hourly_plan:
+                self.brief_case = True
+                self._contexte_tour = (
+                    f"\n\n[Plan horaire calculé] {self.capacity_summary} "
+                    "Le tableau avec les chiffres, le coût et le contrôle sera joint automatiquement. "
+                    "Ta seule tâche est de formuler une recommandation opérationnelle en deux phrases "
+                    "courtes sans aucun chiffre ni titre. Indique si l’objectif est réalisable selon "
+                    "le bilan, puis comment limiter le risque de retard. Aucun calcul ni débit à citer."
+                )
+            elif limit and self.capacity_summary:
                 self._contexte_tour = (
                     f"\n\n[Bilan horaire calculé] {self.capacity_summary} "
                     f"Résume en {limit - 2} phrases de 25 mots sans titre. Compare les capacités "
@@ -2177,6 +2189,7 @@ class Orchestrator(GardesMixin):
         self.standalone_case = False
         self.brief_case = False
         self.capacity_summary = ""
+        self.hourly_plan = None
         try:
             self._run_tour(user_input)
         finally:

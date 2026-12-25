@@ -24,7 +24,7 @@ Le chat reconnaît localement certaines analyses autonomes, dès le premier tour
 
 > Sans outil, compare les risques, le coût et le plan de validation de ce cas fictif. Deux sites livrent chacun 90 colis par heure. Le trafic atteint 140 colis par heure et un site peut tomber en panne. Propose une solution en 5 phrases.
 
-Une consigne explicite sans outils, un cas autonome, une demande d’analyse et au moins trois critères sont nécessaires. La voie directe conserve la base locale et la conversation. Elle évite le chargement du modèle de classification et omet le contexte du dépôt, les compétences, la mémoire externe et les schémas d’outils. Les échanges déjà entamés, plans ouverts, questionnaires et choix individuels conservent le parcours habituel.
+Pour une analyse générale, une consigne explicite sans outils, un cas autonome, une demande d’analyse et au moins trois critères sont nécessaires. La voie directe conserve la base locale et la conversation. Elle évite le chargement du modèle de classification et omet le contexte du dépôt, les compétences, la mémoire externe et les schémas d’outils. Les échanges déjà entamés, plans ouverts, questionnaires et choix individuels conservent le parcours habituel.
 
 Pour une synthèse explicitement courte (4 à 8 phrases en chiffres, ou « en bref »), Qwen réserve deux phrases à Nano. Le nombre de phrases est une consigne. Aucune réponse n’est coupée à 30 secondes.
 
@@ -78,3 +78,40 @@ un renfort unique insuffisant ou une contrainte supplémentaire laissent la main
 température nulle, sans réflexion supplémentaire. Nano reçoit le bilan calculé,
 l’énoncé et le brouillon pour les vérifier. Les limites de contexte et les budgets
 de relecture restent inchangés. Le bilan ne s’applique qu’au tour courant.
+
+### Plans de charge sur plusieurs heures
+
+Dans une nouvelle conversation en Auto ou Collaboration, donner toutes les données
+et préciser « Sans outil ». Exemple à essayer en une seule demande.
+
+> Sans outil, analyse ce cas fictif. Trois quais traitent chacun 80 colis/h. Le flux est de 210 colis/h. Un quai tombe en panne pendant 4 h. File initiale de 40 colis. Chaque renfort traite 50 colis/h et coûte 35 €/h. Les renforts sont disponibles après 1 h. Maximum 2 renforts par heure. Objectif : file nulle à la fin des 4 h. Évalue la capacité, les risques et le coût minimal, propose un plan de validation chiffré.
+
+Le plan mobilise successivement 0, 2, 2 et 1 renforts. Les cinq heures facturées
+coûtent 175 €. La file atteint 90 colis avant de retomber à 40 puis à zéro.
+Demander « File nulle à chaque heure » rend ce même cas impossible dès H1.
+Le coût affiché dans ce cas correspond au plan de secours.
+
+- Donner un flux constant ou une suite comme « Flux de 250 dossiers/h pendant
+  2 h puis 210 dossiers/h pendant 2 h puis 280 dossiers/h pendant 1 h ». La
+  somme des durées doit correspondre à l’horizon quand il est précisé.
+- La panne ou l’absence débute en H1. Les ressources reviennent à leur débit
+  initial après la durée indiquée. La file initiale est vide par défaut.
+  Les renforts sont identiques, payés à l’heure et ajustables à chaque relevé.
+  « Un renfort » limite leur nombre à un. « Chaque renfort » autorise plusieurs
+  renforts, avec un plafond facultatif et une disponibilité immédiate par défaut.
+- Pour une échéance finale, le calcul minimise d’abord la file restante, puis le
+  coût. À coût égal, il place les renforts au plus tôt en gardant ceux nécessaires
+  aux pointes suivantes. Pour un objectif horaire, il vide la file à chaque relevé
+  si possible. La capacité inutilisée ne se reporte jamais.
+- Le tableau donne les volumes par heure, la file après service et la file qui
+  résulterait d’une absence de renfort. Le contrôle porte sur les fins d’heure.
+  Une attente de quelques minutes entre deux relevés reste possible.
+- Le calcul accepte jusqu’à 24 heures entières. Il exige un objectif explicite,
+  des unités cohérentes et un énoncé entièrement reconnu. Avec ces données et une
+  demande de calcul sans outil, les mentions « cas fictif » et « en 6 phrases »
+  sont facultatives. En cas d’ambiguïté, de tarif variable, de pause ou de durée
+  minimale de mobilisation, Klody conserve le traitement habituel.
+
+Le tableau est calculé localement et joint au brouillon avant le second avis.
+Il reste en mémoire si Nano est indisponible. Le profil de relecture concise
+s’applique au plan même quand le brouillon dépasse 600 caractères.
