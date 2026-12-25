@@ -777,7 +777,7 @@ def test_collaboration_auto_puis_question_simple_et_pin(chat_client, monkeypatch
 
 
 @pytest.mark.parametrize("manual", [False, True])
-@pytest.mark.parametrize("logistique", [False, True])
+@pytest.mark.parametrize("logistique", [None, "simple", "phases"])
 def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique):
     monkeypatch.setattr("config.THINKING_BUDGET_FORWARD", True)
     from unittest.mock import Mock
@@ -815,7 +815,14 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
             _drain_until(ws, "model_changed")
         q = ("Sans outil, compare les risques, le coût et le plan de validation. "
              "Cas fictif de deux entrepôts, en 4 phrases maximum.")
-        if logistique:
+        if logistique == "phases":
+            q = ("Sans outil, analyse ce cas fictif. Trois quais traitent chacun 80 colis/h. "
+                 "Le flux est de 210 colis/h. Un quai tombe en panne pendant 4 h. "
+                 "File initiale de 40 colis. Chaque renfort traite 50 colis/h et coûte 35 €/h. "
+                 "Les renforts sont disponibles après 1 h. Maximum 2 renforts par heure. "
+                 "Objectif : file nulle à la fin des 4 h. Évalue la capacité, les risques "
+                 "et le coût minimal, propose un plan de validation chiffré.")
+        elif logistique:
             q = ("Sans outil, analyse ce cas fictif. Trois lignes traitent chacune 80 palettes/h. "
                  "La demande est de 210 palettes/h. Une ligne est en panne pendant 3 h. "
                  "Un renfort de 50 palettes/h coûte 32 €/h. En 5 phrases maximum, évalue "
@@ -830,10 +837,19 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         prompt = calls[0]["messages"][-1]["content"]
         options = calls[0]["extra_body"]["chat_template_kwargs"]
         if logistique:
-            assert prompt.startswith(q + "\n\n[Bilan horaire calculé]")
+            if logistique == "phases":
+                assert "volume de colis" in prompt and "175 €" not in prompt
+            else:
+                assert prompt.startswith(q + "\n\n[Bilan horaire calculé]") and "96 €" in prompt
             assert options == {"enable_thinking": False, "reasoning_effort": "off"}
             assert calls[0]["temperature"] == 0.0
-            assert "96 €" in prompt and "96 €" in calls[1]["messages"][0]["content"]
+            cost = "175 €" if logistique == "phases" else "96 €"
+            assert cost in calls[1]["messages"][0]["content"]
+            tables = [e["content"] for e in events if e["type"] == "assistant"
+                      and "| H1 |" in e.get("content", "")]
+            assert len(tables) == int(logistique == "phases")
+            if tables:
+                assert "| H4 | 210 | 160 | 1 | 210 | 210 | 0 | 240 |" in tables[0]
         else:
             assert prompt.startswith(q + "\n\n[Format de la collaboration]")
             assert options["reasoning_effort"] == "low"
@@ -853,6 +869,8 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         router.classify.assert_called_once_with(q2)
         assert calls[0]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "low"
         assert "96 €" not in calls[1]["messages"][0]["content"]
+        assert "175 €" not in calls[1]["messages"][0]["content"]
+        assert not any("| H1 |" in m["content"] for m in calls[1]["messages"][:1])
         assert calls[0]["tools"]
         assert any("Vérification par Mistral" in m["content"] for m in calls[0]["messages"])
         assert calls[1]["extra_body"]["chat_template_kwargs"]["reasoning_effort"] == "high"

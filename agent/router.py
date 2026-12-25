@@ -29,6 +29,8 @@ from pydantic import BaseModel, ValidationError
 from tools.context_selection import SERVER_ALIASES, matches, normalize
 
 from agent.erreurs_llm import resume_exception
+from agent.logistique import capacity_case
+from agent.plan_horaire import HourlyPlan
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +200,15 @@ def standalone_analysis(prompt: str) -> RoutingDecision | None:
         r"^sans [^.!?;]{1,80} ni (?:appeler|utiliser) d'outils?(?=[.,;:!?]|$)", text,
     ):
         return None
+    # Le plan validé fournit déjà toutes les contraintes de calcul. Maintenir
+    # la demande explicite sans outil, même pour les données d'un site réel.
+    if ("renfort" in text and re.search(r"\b(?:analyse|evalue|calcule|donne|compare)\b", text)
+            and isinstance(capacity_case(prompt), HourlyPlan)):
+        return RoutingDecision(
+            difficulty="hard", task_type="explain",
+            reasoning="Plan de charge horaire sans outil, vérification chiffrée",
+            **_decide_strategy("hard", "explain"),
+        )
     if not re.search(
         r"\b(?:cas (?:fictif|hypothetique|theorique)|scenario (?:fictif|hypothetique)"
         r"|exercice theorique|hypothetical (?:scenario|case)|fictional scenario"
