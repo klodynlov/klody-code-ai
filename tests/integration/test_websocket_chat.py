@@ -838,7 +838,8 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         options = calls[0]["extra_body"]["chat_template_kwargs"]
         if logistique:
             if logistique == "phases":
-                assert "volume de colis" in prompt and "175 €" in prompt
+                assert "RENFORT" in prompt and "175 €" in prompt
+                assert calls[0]["max_tokens"] == 32
                 assert "| H1 | 210 | 160 | 0 | 160 | 160 | 90 | 90 |" in prompt
             else:
                 assert prompt.startswith(q + "\n\n[Bilan horaire calculé]") and "96 €" in prompt
@@ -854,9 +855,14 @@ def test_etude_autonome_sans_outils(chat_client, monkeypatch, manual, logistique
         else:
             assert prompt.startswith(q + "\n\n[Format de la collaboration]")
             assert options["reasoning_effort"] == "low"
-        assert json.loads(calls[1]["messages"][-1]["content"]) == {
-            "question": q, "réponse": "Résultat",
-        }
+        review_data = json.loads(calls[1]["messages"][-1]["content"])
+        assert review_data["question"] == q
+        if logistique == "phases":
+            assert "90 colis à H1" in review_data["réponse"]
+            assert "Résultat" not in review_data["réponse"]
+            assert "".join(e["content"] for e in events if e["type"] == "token") == review_data["réponse"]
+        else:
+            assert review_data["réponse"] == "Résultat"
         assert "thinking_budget" not in calls[0].get("extra_body", {})
         assert calls[1]["extra_body"]["chat_template_kwargs"] == {"reasoning_effort": "low"}
         assert calls[1]["extra_body"]["thinking_budget"] == 896
