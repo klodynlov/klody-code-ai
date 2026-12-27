@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import config
-from agent import experts
+from agent import experts, venus_verify
 from agent.cache_prefixe import journaliser_cache, tokens_en_cache
 from agent.erreurs_llm import (
     _est_503_ram,
@@ -30,6 +30,22 @@ from agent.plan_horaire import HourlyPlan
 from agent.stream_guard import LoopGuard
 
 logger = logging.getLogger(__name__)
+
+
+def tool_result_views(name: str, result: str) -> tuple[str, str]:
+    """La procédure demandée est indivisible, même dans le volet dépliable."""
+    if name == "read_skill":
+        return result, result
+    text = result
+    if len(result) > 3000:
+        text = result[:3000] + f"\n… [tronqué, {len(result) - 3000} chars supplémentaires]"
+    return text, (text[:600] + "…" if len(text) > 600 else text)
+
+
+def turn_stats(event: dict, started: float) -> dict:
+    """Temps du tour utilisateur, avec la dernière génération en diagnostic."""
+    return {**event, "generation_s": event["latency_s"],
+            "latency_s": round(time.monotonic() - started, 2)}
 
 
 class StopGeneration(Exception):
@@ -66,6 +82,8 @@ def make_stream_api(
     `LLMClient.stream_chat` (hors `self`).
     """
 
+    generated_in_turn = 0
+
     def stream_api(
         messages: list[dict],
         tools=None,
@@ -87,6 +105,7 @@ def make_stream_api(
         (Three.js avec scène complète peut faire 3-5KB, donc ~1500-2000 tokens
         rien que pour le content de write_file). Avant : MLX coupait à ~500 tokens.
         """
+        nonlocal generated_in_turn
         t0 = time.perf_counter()
         # Alias réellement servi : le modèle de session, ou le repli posé par la
         # branche 503 plus bas pour CET appel — `orch.llm.model` n'est pas touché.
@@ -144,6 +163,11 @@ def make_stream_api(
             params["tools"] = tools
             params["tool_choice"] = tool_choice
 
+        venus = modele in ("venus35", "venus125") and not silent and not select_check
+        prompt = getattr(orch, "_current_user_prompt", None) or next(
+            (m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+        limit = venus_verify.word_limit(prompt) if venus and isinstance(prompt, str) else None
+        buffered = venus and bool(limit or (isinstance(prompt, str) and "liv" in prompt.lower().split()))
         full_content = ""
         reasoning_buf = ""
         raw_tool_calls: dict = {}
@@ -211,9 +235,9 @@ def make_stream_api(
                     full_content += delta.content
                     if select_check:
                         continue
-                    if not silent:
+                    if not silent and not buffered:
                         _put({"type": "token", "content": delta.content})
-                    if token_callback:
+                    if token_callback and not venus:
                         token_callback(delta.content)
                     if loop_guard is not None:
                         cut = loop_guard.cut(full_content)
@@ -226,6 +250,8 @@ def make_stream_api(
                             with contextlib.suppress(Exception):
                                 stream.close()
                             full_content = trimmed
+                            if venus:
+                                break
                             if not silent:
                                 _put({"type": "stream_trim", "content": trimmed})
                             return full_content, (
@@ -305,6 +331,8 @@ def make_stream_api(
         # recalcule tous les schémas d'outils depuis le token 0 sans que rien ne
         # le dise — mesuré le 2026-09-27 : 11,2 s contre 0,55 s en cache.
         journaliser_cache(usage, modele, time.perf_counter() - t0)
+        generated_in_turn += (getattr(usage, "completion_tokens", 0) or 0
+                              if usage is not None else max(1, len(full_content) // 4))
 
         tool_calls = list(raw_tool_calls.values()) if raw_tool_calls else None
 
@@ -315,7 +343,9 @@ def make_stream_api(
                 tool_calls = parsed
                 if not silent:
                     if text_part:
-                        _put({"type": "stream_trim", "content": text_part})
+                        _put({"type": "token" if buffered else "stream_trim", "content": text_part})
+                        if venus and token_callback:
+                            token_callback(text_part)
                     else:
                         _put({"type": "discard_stream"})
                 full_content = text_part
@@ -324,6 +354,36 @@ def make_stream_api(
         if select_check and not tool_calls:
             full_content = plan.advice(full_content)
             _put({"type": "token", "content": full_content})
+            if token_callback:
+                token_callback(full_content)
+        if venus and not tool_calls and full_content.strip():
+            started = time.monotonic()
+            try:
+                status, replacement, warning = venus_verify.verify(
+                    messages, getattr(orch, "_current_user_prompt", None), full_content,
+                    lambda items: stream_api(items, silent=True, temperature=0,
+                                             max_tokens=256, _modele_repli=modele))
+            except StopGeneration:
+                raise
+            except Exception:
+                logger.warning("Échec du contrôle Venus", exc_info=True)
+                status, replacement, warning = "erreur", "", "Vérification indisponible."
+            draft = full_content
+            full_content = replacement or draft
+            if limit and not venus_verify.structured_output(prompt, full_content):
+                full_content = venus_verify.shorten(full_content, limit)
+            logger.info("Contrôle %s %s %.3fs mots=%d→%d plafond=%s", modele, status,
+                        time.monotonic() - started, venus_verify.word_count(draft),
+                        venus_verify.word_count(full_content), limit)
+            if warning:
+                _put({"type": "reasoning", "content": "\n⚠ " + warning})
+            if buffered or full_content != draft:
+                _put({"type": "token" if buffered else "stream_trim", "content": full_content})
+            if token_callback:
+                token_callback(full_content)
+        elif venus and full_content:
+            if buffered:
+                _put({"type": "token", "content": full_content})
             if token_callback:
                 token_callback(full_content)
         if full_content and not silent:
@@ -338,7 +398,7 @@ def make_stream_api(
                 prompt_toks = 0
                 total_toks = completion_toks
             _put({"type": "message_stats", "latency_s": elapsed,
-                  "tokens": completion_toks, "prompt_tokens": prompt_toks,
+                  "tokens": generated_in_turn, "prompt_tokens": prompt_toks,
                   "cached_tokens": tokens_en_cache(usage),
                   "total_tokens": total_toks, "context_window": config.CONTEXT_WINDOW,
                   "model": modele})

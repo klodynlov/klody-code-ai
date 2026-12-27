@@ -48,12 +48,12 @@ class TestSandboxSecurity:
 
     def test_extension_env_bloquee(self, sandbox, tmp_path):
         (tmp_path / ".env").write_text("SECRET=123")
-        with pytest.raises(SandboxViolation, match="[Bb]loqu"):
+        with pytest.raises(SandboxViolation, match=r"[Bb]loqu"):
             sandbox.read_file(".env")
 
     def test_extension_pem_bloquee(self, sandbox, tmp_path):
         (tmp_path / "cert.pem").write_text("CERT DATA")
-        with pytest.raises(SandboxViolation, match="[Bb]loqu"):
+        with pytest.raises(SandboxViolation, match=r"[Bb]loqu"):
             sandbox.read_file("cert.pem")
 
     def test_extension_key_bloquee(self, sandbox, tmp_path):
@@ -289,3 +289,16 @@ class TestRacinesAutorisees:
         fm = FileManager(root=a, allowed_roots=[a, b])
         with pytest.raises(SandboxViolation):
             fm.write_file(str(b / ".env"), "SECRET=1")
+
+
+def test_listing_external_root_round_trip(tmp_path):
+    project, external = tmp_path / "project", tmp_path / "data"
+    project.mkdir()
+    external.mkdir()
+    (project / "test.txt").write_text("projet")
+    (external / "test.txt").write_text("externe")
+    fm = FileManager(root=project, allowed_roots=[external])
+    path = fm.list_files(str(external)).split("  (")[0].removeprefix("📄 ")
+    assert Path(path).is_absolute()
+    assert fm.read_file(path) == "externe"
+    assert fm.list_files(".").startswith("📄 test.txt ")

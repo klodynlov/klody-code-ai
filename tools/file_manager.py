@@ -165,9 +165,10 @@ class FileManager:
             if len(lines) >= MAX_ENTRIES:
                 truncated += 1
                 continue
-            base = match_allowed_root(entry, self.allowed_roots) or self.root
+            # read_file résout les chemins relatifs depuis le projet actif.
+            # Une seconde racine autorisée doit donc rester en chemin absolu.
             try:
-                rel = entry.relative_to(base)
+                rel = entry.relative_to(self.root)
             except ValueError:
                 rel = entry
             if entry.is_dir():
