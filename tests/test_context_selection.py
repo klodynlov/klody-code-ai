@@ -147,7 +147,7 @@ def partial_orchestrator():
     from agent.orchestrator import Orchestrator
     orch = Orchestrator.__new__(Orchestrator)
     orch.mcp = FakeMCP()
-    orch.tools = get_tools()
+    orch.tools = list(get_tools())
     orch.memory = SimpleNamespace(messages=[])
     orch._interactive_skill_active = False
     return orch
@@ -259,3 +259,23 @@ def test_catalog_in_system_is_identical_across_topics(partial_orchestrator, monk
         orch._inject_system_prompt("explain", query)
         systems.append(orch.memory.messages[0]["content"])
     assert systems[0] == systems[1]
+
+
+def test_venus_read_only_scoped_tools(partial_orchestrator, monkeypatch):
+    from agent import orchestrator as module
+    orch = partial_orchestrator
+    orch.llm = SimpleNamespace(model="venus35")
+    orch._context_routing_enabled = True
+    orch._on_skills_selected = None
+    orch.lt_memory = SimpleNamespace(format_for_prompt=lambda: "")
+    orch.profiler = SimpleNamespace(get_profile_for_prompt=lambda: "")
+    monkeypatch.setattr(module, "load_skills", lambda: [])
+    orch.memory = ConversationMemory()
+    query = "Lecture seule, aucun autre outil. Utilise read_skill puis list_files et read_file."
+    orch.memory.messages.append({"role": "user", "content": query})
+    orch._inject_system_prompt("explain", query)
+    assert names(orch) == {"read_file", "list_files", "read_skill"}
+    assert orch._context_stats["tools"] == 3
+    assert orch._context_stats["servers"] == []
+    orch._inject_system_prompt("explain", "Inspecte Blender")
+    assert not orch._read_scope and "find_tools" in names(orch)

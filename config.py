@@ -15,6 +15,8 @@ BACKEND: str = os.getenv("BACKEND", "ollama")
 
 LOCAL_EXPERTS: bool = os.getenv("KLODY_LOCAL_EXPERTS", "0") == "1"
 
+CHAT_VENUS35_DEFAULT = os.getenv("KLODY_CHAT_VENUS35_DEFAULT", "0") == "1"
+
 # Ollama
 OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_API_KEY: str  = os.getenv("OLLAMA_API_KEY", "ollama")

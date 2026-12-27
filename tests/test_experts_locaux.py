@@ -452,3 +452,25 @@ def test_signal_transition_nano(monkeypatch, mode, model, tools, silent, expecte
     params = create.call_args.kwargs
     assert params.get("extra_headers") == ({"X-Klody-Review": "nano"} if expected else None)
     assert params["max_tokens"] == 8192
+
+
+def test_venus_quotidien_et_125_uniquement_sur_demande(monkeypatch):
+    data = [{"id": k, "owned_by": "klody-core"} for k in ("venus35", "venus125", "qwen4", "nano", "muse")]
+    response = Mock()
+    response.json.return_value = {"data": data}
+    monkeypatch.setattr(httpx, "get", Mock(return_value=response))
+    assert experts.automatic(False, "easy") == "venus35"
+    assert experts.automatic(False, "medium") == "venus35"
+    assert experts.automatic(True, "easy") == "muse"
+    assert experts.automatic(False, "hard") == "nano"
+    assert experts.automatic(False, "hard", allow_review=True) == experts.COLLAB
+    for key in ("venus35", "venus125"):
+        label = experts.LABELS[key]
+        assert label in experts.menu(data)
+        assert experts.selection(label) == key
+        extra = {"chat_template_kwargs": {"enable_thinking": True}}
+        experts.adapt(key, True, extra)
+        assert extra == {"enable_thinking": True}
+    data[:] = [data[1]]
+    assert experts.automatic(False, "easy") is None
+    assert experts.automatic(False, "hard") is None

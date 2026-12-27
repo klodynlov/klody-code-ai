@@ -52,3 +52,21 @@ def test_parite_signature_stream_api_vs_stream_chat():
                 f"default diverge pour '{name}' : "
                 f"stream_chat={p_llm.default!r}, stream_api={p_stream.default!r}"
             )
+
+
+def test_complete_skill_and_bounded_other_results():
+    from api.streaming import tool_result_views
+    data = "à" * 9648
+    assert tool_result_views("read_skill", data) == (data, data)
+    text, preview = tool_result_views("read_file", data)
+    assert "6648 chars supplémentaires" in text
+    assert len(preview) == 601
+
+
+def test_elapsed_includes_loading_tools_and_previous_calls(monkeypatch):
+    from api import streaming
+    original = {"type": "message_stats", "latency_s": 17.12, "tokens": 123}
+    monkeypatch.setattr(streaming.time, "monotonic", lambda: 160.25)
+    result = streaming.turn_stats(original, 10.00)
+    assert result == {**original, "latency_s": 150.25, "generation_s": 17.12}
+    assert original["latency_s"] == 17.12

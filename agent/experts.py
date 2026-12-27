@@ -8,6 +8,8 @@ import config
 import httpx
 
 LABELS = {
+    "venus35": "Quotidien · Venus 35B",
+    "venus125": "Missions complexes · Venus 125B",
     "qwen4": "Rapide · Qwen 4",
     "nano": "Expert · Mistral 5 Nano",
     "muse": "Code · Muse Glimmer 1.5",
@@ -20,6 +22,13 @@ def enabled() -> bool:
         config.LOCAL_EXPERTS and config.BACKEND == "mlx"
         and urlsplit(config.LLM_BASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
     )
+
+
+def chat_default(previous: str | None = None) -> str | None:
+    """Le choix explicite d'un autre modèle reste limité au fil actif."""
+    if config.CHAT_VENUS35_DEFAULT and enabled():
+        return LABELS["venus35"]
+    return previous
 
 
 def menu(data: list[dict]) -> list[str]:
@@ -57,6 +66,8 @@ def automatic(code: bool, difficulty: str, *, allow_review: bool = False) -> str
         }
         if allow_review and difficulty == "hard" and {"qwen4", "nano"} <= available:
             return COLLAB
+        if target == "qwen4" and "venus35" in available:
+            return "venus35"
         if target in available:
             return target
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
@@ -65,8 +76,14 @@ def automatic(code: bool, difficulty: str, *, allow_review: bool = False) -> str
 
 
 def adapt(model: str, thinking: bool, extra: dict) -> None:
-    """Les trois templates ne partagent ni les niveaux ni le budget de pensée."""
+    """Les templates ne partagent ni les niveaux ni le budget de pensée."""
     if not enabled() or model not in LABELS:
+        return
+    if model in ("venus35", "venus125"):
+        template = extra.pop("chat_template_kwargs", None) or {}
+        if thinking and template.get("thinking_budget"):
+            extra["thinking_budget"] = template["thinking_budget"]
+        extra["enable_thinking"] = thinking
         return
     effort = "low"
     if thinking and model != "qwen4":

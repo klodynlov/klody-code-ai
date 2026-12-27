@@ -65,7 +65,7 @@ from tools.vision import _IMAGE_EXTS  # whitelist exts partagée avec analyser_i
 from api import apercu_blender as _apercu_blender, metrics as _metrics
 from api.garde_origine import ORIGINES_UI, GardeOrigine
 from api.montre import installer as _installer_montre
-from api.streaming import StopGeneration, make_stream_api
+from api.streaming import StopGeneration, make_stream_api, tool_result_views, turn_stats
 
 logger = logging.getLogger(__name__)
 
@@ -789,7 +789,7 @@ async def websocket_endpoint(ws: WebSocket):
     # Modèle ÉPINGLÉ par un choix manuel du sélecteur. None = mode « Auto » (le
     # routeur bascule brain↔coder selon la tâche). Une valeur = pin sticky : le
     # routeur ne l'écrase plus. La valeur sentinelle "auto" côté UI dépingle.
-    pinned_model: str | None = None
+    pinned_model: str | None = experts.chat_default()
     route_cache = RouteCache()
     prepared = False
     next_hint = 0.0
@@ -989,6 +989,11 @@ async def websocket_endpoint(ws: WebSocket):
                         )
                         if send_task in done:
                             event = send_task.result()
+                            if event.get("type") == "message_stats":
+                                # Une horloge par message WS, avant construction et routage.
+                                event = turn_stats(event, _chat_t0)
+                                logger.info("Durée du tour %.2fs (dernière génération %.2fs)",
+                                            event["latency_s"], event["generation_s"])
                             await ws.send_json(event)
                             et = event.get("type")
                             # Métriques : observe les événements qui transitent
@@ -1120,6 +1125,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({"type": "model_changed", "model": pinned_model or "auto"})
 
             elif msg["type"] == "session_new":
+                pinned_model = experts.chat_default(pinned_model)
                 prepared = False
                 route_cache = RouteCache()
                 journal_client.emit(kind="session", name="end", session_id=memory.session_id)
@@ -1137,12 +1143,14 @@ async def websocket_endpoint(ws: WebSocket):
                 if f and f.exists():
                     journal_client.emit(kind="session", name="end", session_id=memory.session_id)
                     memory = ConversationMemory.load_from_file(f)
+                    pinned_model = experts.chat_default(pinned_model)
                     prepared = True
                     route_cache = RouteCache()
                     journal_client.emit(kind="session", name="start",
                                         session_id=memory.session_id, meta={"resumed": True})
                     await ws.send_json({
                         "type": "session_loaded",
+                        "model": pinned_model or "auto",
                         "session_id": memory.session_id,
                         "messages": _export_messages(memory),
                     })
@@ -1432,10 +1440,7 @@ def _build_streaming_orchestrator(
         if emit_ui:
             _put({"type": "tool_call", "name": tool_name, "args": tool_args})
         result = original_execute(tool_name, tool_args)
-        # Limiter la taille du résultat envoyé au LLM pour éviter les contextes géants
-        MAX_RESULT = 3000
-        truncated = result[:MAX_RESULT] + f"\n… [tronqué, {len(result) - MAX_RESULT} chars supplémentaires]" if len(result) > MAX_RESULT else result
-        preview = truncated[:600] + "…" if len(truncated) > 600 else truncated
+        truncated, preview = tool_result_views(tool_name, result)
         if emit_ui:
             _put({"type": "tool_result", "name": tool_name, "content": preview})
         # Aperçu Blender : l'app n'ouvre pas un chemin local, elle affiche une

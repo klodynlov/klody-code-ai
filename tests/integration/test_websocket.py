@@ -232,3 +232,21 @@ def test_deconnexion_de_b_n_arrete_pas_a(client):
         # son prologue, B ne levait JAMAIS son drapeau (rouge 11 fois sur 13).
         assert drapeau_b[0] is True, "B fermée : son drapeau doit être levé"
         assert drapeau_a[0] is False, "A vivante : sa génération ne doit pas être coupée"
+
+
+def test_default_venus_session(client, monkeypatch):
+    import config
+    from agent import experts
+    monkeypatch.setattr(config, "CHAT_VENUS35_DEFAULT", True)
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    monkeypatch.setattr(experts, "warm_venus125", lambda: None)
+    with client.websocket_connect(WS_URL) as ws:
+        assert ws.receive_json()["model"] == experts.LABELS["venus35"]
+        ws.send_json({"type": "model_change", "model": experts.LABELS["venus125"]})
+        while (event := ws.receive_json())["type"] != "model_changed":
+            assert event["type"] != "error"
+        assert experts.selection(event["model"]) == "venus125"
+        ws.send_json({"type": "session_new"})
+        assert ws.receive_json()["model"] == experts.LABELS["venus35"]
+    monkeypatch.setattr(experts, "enabled", lambda: False)
+    assert experts.chat_default() is None

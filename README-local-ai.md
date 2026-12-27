@@ -225,3 +225,9 @@ serveurs MCP tapent tous `MLX_BASE_URL`.
 - Télémétrie Aider désactivée (`--no-analytics --analytics-disable`).
 - Modèles Apache-2.0 (vérifié sur les model cards HF).
 - Serveurs bindés sur `127.0.0.1` uniquement.
+
+### Venus dans le chat
+
+Avec les alias `venus35` et `venus125` disponibles sur Klody Core local, définir `KLODY_LOCAL_EXPERTS=1` et `KLODY_CHAT_VENUS35_DEFAULT=1` dans le fichier local `.env`, puis redémarrer le service de chat au repos. Chaque connexion, nouvelle conversation ou reprise revient sur **Quotidien · Venus 35B**. Choisir **Missions complexes · Venus 125B** pour le fil actif. Auto reste disponible et ne sélectionne jamais le 125B. Le modèle partagé des autres clients reste inchangé.
+
+Les réponses en prose avec un plafond de mots sont vérifiées avant affichage. Les cellules des tableaux comptent dans la limite. Le contrôle LIV recalcule les données des CSV reconnus. Une relecture par le même modèle peut corriger un extrait unique ou signaler une incertitude. Elle ne constitue pas une validation indépendante.
