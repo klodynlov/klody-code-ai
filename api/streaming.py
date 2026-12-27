@@ -176,6 +176,13 @@ def make_stream_api(
                 params["messages"] = [*messages[:-1], {
                     **messages[-1], "content": prompt + "\n\n" + prose.hint(prompt)}]
                 params["extra_headers"] = {"X-Klody-Review": "venus125"}
+        # Le proxy local peut placer la relecture juste après sa génération.
+        # Un appel silencieux de vérification ne réserve pas de seconde relecture.
+        if experts.enabled() and not tools and modele in ("venus35", "venus125"):
+            if venus:
+                params["extra_headers"] = {"X-Klody-Review": modele}
+            elif silent and _modele_repli == modele:
+                params["extra_headers"] = {"X-Klody-Review": "complete"}
         buffered = venus and bool(limit or (isinstance(prompt, str) and "liv" in prompt.lower().split()))
         full_content = ""
         reasoning_buf = ""

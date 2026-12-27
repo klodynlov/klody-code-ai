@@ -168,6 +168,8 @@ def chat_client(monkeypatch: pytest.MonkeyPatch):
     # Repli brain → coder coupé par défaut : sinon le verdict des tests 503
     # dépendrait du `.env` de la machine. TestRepliCoder le réactive.
     monkeypatch.setattr("config.LLM_503_REPLI", False)
+    # Ces scénarios testent le routage Auto, indépendamment du profil local.
+    monkeypatch.setattr("config.CHAT_VENUS35_DEFAULT", False)
     # Le client OpenAI bas niveau devient notre faux scripté.
     monkeypatch.setattr("agent.llm.OpenAI", FakeOpenAI)
 
