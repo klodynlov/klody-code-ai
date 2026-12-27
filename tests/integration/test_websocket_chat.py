@@ -945,3 +945,27 @@ def test_routage_reutilise_mais_generation_neuve(chat_client, monkeypatch):
             _drain_until(ws, "done")
             assert classify.call_count == (2 if i == 2 else 1)
             assert len(turns) == i + 1
+
+
+def test_selection_venus125_preparation_unique(chat_client, monkeypatch):
+    from threading import Event
+    from unittest.mock import Mock
+
+    from agent import experts
+
+    started = Event()
+    warm = Mock(side_effect=started.set)
+    monkeypatch.setattr(experts, "warm_venus125", warm)
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    monkeypatch.setitem(experts.LABELS, "venus125", "Missions complexes · Venus 125B")
+    with chat_client.websocket_connect(WS_URL) as ws:
+        _connect_ready(ws)
+        for choice in ("venus35", "auto"):
+            ws.send_json({"type": "model_change", "model": choice})
+            _drain_until(ws, "model_changed")
+        warm.assert_not_called()
+        for _ in range(2):
+            ws.send_json({"type": "model_change", "model": experts.LABELS["venus125"]})
+            _drain_until(ws, "model_changed")
+        assert started.wait(2)
+    warm.assert_called_once_with()

@@ -1113,6 +1113,9 @@ async def websocket_endpoint(ws: WebSocket):
                 choice = msg.get("model") or "auto"
                 if choice == experts.COLLAB and choice != pinned_model and experts.enabled():
                     loop.run_in_executor(None, experts.warm_collaboration)
+                elif (choice != pinned_model and experts.enabled()
+                      and experts.selection(choice) == "venus125"):
+                    loop.run_in_executor(None, experts.warm_venus125)
                 pinned_model = None if choice == "auto" else choice
                 await ws.send_json({"type": "model_changed", "model": pinned_model or "auto"})
 
