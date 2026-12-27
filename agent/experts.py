@@ -137,8 +137,19 @@ def _warm(required: set[str], endpoint: str, timeout: int) -> None:
         status.raise_for_status()
         state = status.json()
         workers = state["workers"]
-        if (not required <= workers.keys() or state["resident_gb"] != 0 or state.get("gpu_busy")
-                or any(w["running"] or w["inflight"] for w in workers.values())):
+        if not required <= workers.keys():
+            return
+        active = [key for key, worker in workers.items() if worker["running"] or worker["inflight"]]
+        # Core vérifie la marge réelle avant de préparer le cache fichier du 125B.
+        idle = not active and state["resident_gb"] == 0 and not state.get("gpu_busy")
+        stage = (
+            endpoint == "prepare-venus125" and len(active) == 1
+            and active[0] in {"brain", "nano", "qwen4", "venus35"}
+            and workers[active[0]]["running"] and not workers[active[0]].get("pinned")
+            and not workers[active[0]].get("canary") and not state.get("gpu_waiting")
+            and not any(state.get(f"{model}_staging_gb") for model in ("brain", "nano", "venus"))
+        )
+        if not idle and not stage:
             return
         # Core revérifie sous verrou et ne lance aucune génération. Ancien Core → 404 ignoré.
         httpx.post(
