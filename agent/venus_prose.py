@@ -30,16 +30,17 @@ class Plan:
     def hint(self):
         units = max(1, round(self.target / 60))
         if self.sections:
-            per = max(1, round(units / self.sections))
+            per = max(1, round(self.target / (45 * self.sections)))
             units = self.sections * per
-            layout = (f"Respecte les {self.sections} sections, avec {per} paragraphe(s) par section. "
+            unit = "paragraphe" if per == 1 else "paragraphes"
+            layout = (f"Respecte les {self.sections} sections, avec {per} {unit} par section. "
                       "Ne répète aucun titre.")
         else:
             layout = f"Répartis la rédaction en {units} paragraphes."
         size = round(self.target / units)
         return (f"Vise {self.target} mots au total. {layout} "
-                f"Développe environ {size} mots par paragraphe, avec une idée distincte à chaque fois. "
-                "Varie les formulations, sans remplissage. Livre directement le texte.")
+                f"Développe chaque paragraphe en {max(2, round(size / 14))} phrases pour environ {size} mots. "
+                "Chaque paragraphe apporte une idée distincte. Conserve les chiffres fournis tels quels. Livre directement le texte.")
 
     def accepts(self, text):
         return self.low <= word_count(text) <= self.high
@@ -57,7 +58,7 @@ def plan(prompt):
     if not 80 <= low <= high <= 1500:
         return None
     sections = _SECTION.search(prompt.lower())
-    count = _COUNTS.get(sections[1]) or int(sections[1]) if sections else 0
+    count = (_COUNTS.get(sections[1]) or int(sections[1])) if sections else 0
     return Plan(low, high, count)
 
 
@@ -71,7 +72,9 @@ def revise(plan, request, text, review):
     for block in blocks[1:-1]:
         old = block[0]
         size = word_count(old)
-        goal = size + plan.target - count
+        goal = max(22, min(120, size + plan.target - count))
+        if not plan.low <= count - size + goal <= plan.high:
+            continue
         if (25 <= size <= 115 and 22 <= goal <= 120 and old.endswith((".", "!", "…"))
                 and not re.search(r'[*#|<>{}\[\]"«»]|^[-•]|https?://', old)):
             candidates.append((abs(goal - 72), block.start(), block.end(), goal))
@@ -92,7 +95,8 @@ def revise(plan, request, text, review):
     edit = edit.strip()
     if (calls or not edit.endswith((".", "!", "…")) or edit.startswith(("ALERTE", "OK"))
             or re.search(r'[\r\n*#|<>{}\[\]`"«»]|https?://|tool_call', edit)
-            or re.findall(r"\d+", edit) != re.findall(r"\d+", old) or edit in text):
+            or re.findall(r"\d+(?:[.,:]\d+)*", edit) != re.findall(r"\d+(?:[.,:]\d+)*", old)
+            or edit in text):
         return None
     revised = text[:start] + edit + text[end:]
     return revised if plan.accepts(revised) else None

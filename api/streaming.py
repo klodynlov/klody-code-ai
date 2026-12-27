@@ -369,6 +369,11 @@ def make_stream_api(
             started = time.monotonic()
             try:
                 def review(items):
+                    if prose:
+                        # Le modèle estime mal les volumes, même sur son propre texte.
+                        note = (f" Le compteur local mesure {venus_verify.word_count(full_content)} mots. "
+                                "Le logiciel contrôle la longueur. Ne l'estime pas et ne la commente pas.")
+                        items = [{**items[0], "content": items[0]["content"] + note}, *items[1:]]
                     return stream_api(items, silent=True, temperature=0,
                                       max_tokens=256, _modele_repli=modele)
 
@@ -386,10 +391,13 @@ def make_stream_api(
                 status, replacement, warning = "erreur", "", "Vérification indisponible."
             draft = full_content
             full_content = replacement or draft
+            if prose and replacement and prose.accepts(draft) and not prose.accepts(replacement):
+                full_content = draft
+                warning = "Révision écartée, elle aurait modifié la longueur demandée."
             if prose and not prose.accepts(full_content):
                 count = venus_verify.word_count(full_content)
-                warning = (f"{warning} Longueur obtenue de {count} mots pour "
-                           f"{prose.low} à {prose.high} demandés.").strip()
+                expected = str(prose.low) if prose.low == prose.high else f"{prose.low} à {prose.high}"
+                warning = f"{warning} Longueur obtenue de {count} mots pour {expected} demandés.".strip()
             if limit and not venus_verify.structured_output(prompt, full_content):
                 full_content = venus_verify.shorten(full_content, limit)
             logger.info("Contrôle %s %s %.3fs mots=%d→%d plafond=%s", modele, status,

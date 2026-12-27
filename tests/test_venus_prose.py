@@ -95,3 +95,19 @@ def test_small_model_unchanged():
     answer, calls, _events = stream_draft("venus35", [draft, "OK"])
     assert calls[0].kwargs["messages"][0]["content"] == request
     assert answer == draft and len(calls) == 2
+
+
+def test_word_count_authoritative():
+    text = sentence(100, "Bonjour")
+    answer, calls, events = stream_draft("venus125", [text, '{"avant":"Bonjour la","après":"Ici"}'])
+    assert "mesure 100 mots" in calls[-1].kwargs["messages"][0]["content"]
+    assert answer == text
+    assert any("Révision écartée" in e.get("content", "") for e in events)
+
+
+def test_section_plan_and_feasible_revision():
+    note = plan("Rédige une note de 450 à 550 mots en quatre sections.")
+    assert "3 paragraphes par section" in note.hint()
+    text = sentence(195) + "\n\n" + sentence(50) + "\n\n" + sentence(150)
+    edit = sentence(115, "Autrement")
+    assert edit in revise(note, request, text, lambda _: (edit, None))
