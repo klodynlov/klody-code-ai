@@ -80,7 +80,8 @@ def test_stream():
     assert len(calls) == 2
     assert calls[0].kwargs["messages"][0]["content"].startswith(request + "\n\nVise 110")
     assert calls[0].kwargs["extra_headers"] == {"X-Klody-Review": "venus125"}
-    assert "extra_headers" not in calls[1].kwargs
+    from agent import experts
+    assert calls[1].kwargs.get("extra_headers") == ({"X-Klody-Review": "complete"} if experts.enabled() else None)
     assert answer.endswith("Et ensuite ?") and replacement in answer
     assert [e["content"] for e in events if e["type"] == "stream_trim"] == [answer]
 

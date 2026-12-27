@@ -96,3 +96,20 @@ def test_reference_and_action_in_heading():
     out = check(rows, "4. **Z** — confirmer 22 auprès du quai.")[1]
     assert out.count("ORANGE-41") == 1 and out.lower().count("confirmer") == 1
     assert check([*rows, "Référence à reporter : BLEU-02."])[0] == "incomplet"
+
+
+@pytest.mark.parametrize("model", ["venus35", "venus125"])
+def test_local_review_headers(monkeypatch, model):
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+
+    from agent import experts
+    from api.streaming import make_stream_api
+    monkeypatch.setattr(experts, "enabled", lambda: True)
+    client = Mock()
+    create = client.chat.completions.create
+    create.side_effect = [[NS(choices=[NS(delta=NS(content=t, tool_calls=None))], usage=None)]
+                          for t in ("Bonjour", "OK")]
+    stream = make_stream_api(NS(llm=NS(client=client, model=model, total_tokens=0)), lambda _: None, None)
+    stream([{"role": "user", "content": "Bonjour"}])
+    assert [c.kwargs["extra_headers"]["X-Klody-Review"] for c in create.call_args_list] == [model, "complete"]
