@@ -38,8 +38,10 @@ class Plan:
         else:
             layout = f"Répartis la rédaction en {units} paragraphes."
         size = round(self.target / units)
+        # Les paragraphes courts d'une section produisent des phrases plus brèves.
+        sentences = max(2, round(size / (11 if self.sections else 14)))
         return (f"Vise {self.target} mots au total. {layout} "
-                f"Développe chaque paragraphe en {max(2, round(size / 14))} phrases pour environ {size} mots. "
+                f"Développe chaque paragraphe en {sentences} phrases pour environ {size} mots. "
                 "Chaque paragraphe apporte une idée distincte. Conserve les chiffres fournis tels quels. Livre directement le texte.")
 
     def accepts(self, text):

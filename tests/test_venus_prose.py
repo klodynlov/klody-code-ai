@@ -108,6 +108,7 @@ def test_word_count_authoritative():
 def test_section_plan_and_feasible_revision():
     note = plan("Rédige une note de 450 à 550 mots en quatre sections.")
     assert "3 paragraphes par section" in note.hint()
+    assert "4 phrases" in note.hint()
     text = sentence(195) + "\n\n" + sentence(50) + "\n\n" + sentence(150)
     edit = sentence(115, "Autrement")
     assert edit in revise(note, request, text, lambda _: (edit, None))
