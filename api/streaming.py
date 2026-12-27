@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import config
-from agent import experts, venus_verify
+from agent import experts, venus_prose, venus_verify
 from agent.cache_prefixe import journaliser_cache, tokens_en_cache
 from agent.erreurs_llm import (
     _est_503_ram,
@@ -167,6 +167,15 @@ def make_stream_api(
         prompt = getattr(orch, "_current_user_prompt", None) or next(
             (m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
         limit = venus_verify.word_limit(prompt) if venus and isinstance(prompt, str) else None
+        prose = None
+        if (venus and modele == "venus125" and not tools and not limit and messages
+                and messages[-1].get("role") == "user" and messages[-1].get("content") == prompt):
+            prose = venus_prose.plan(prompt)
+            if prose:
+                # Ne pas écrire le plan dans l'historique, ni le réutiliser pendant la relecture.
+                params["messages"] = [*messages[:-1], {
+                    **messages[-1], "content": prompt + "\n\n" + prose.hint(prompt)}]
+                params["extra_headers"] = {"X-Klody-Review": "venus125"}
         buffered = venus and bool(limit or (isinstance(prompt, str) and "liv" in prompt.lower().split()))
         full_content = ""
         reasoning_buf = ""
@@ -359,10 +368,19 @@ def make_stream_api(
         if venus and not tool_calls and full_content.strip():
             started = time.monotonic()
             try:
-                status, replacement, warning = venus_verify.verify(
-                    messages, getattr(orch, "_current_user_prompt", None), full_content,
-                    lambda items: stream_api(items, silent=True, temperature=0,
-                                             max_tokens=256, _modele_repli=modele))
+                def review(items):
+                    return stream_api(items, silent=True, temperature=0,
+                                      max_tokens=256, _modele_repli=modele)
+
+                replacement = (venus_prose.revise(prose, prompt, full_content, review)
+                               if prose else None)
+                if replacement:
+                    status, warning = "longueur corrigée", ""
+                else:
+                    verification = (venus_prose.review_request(prompt) if prose
+                                    else getattr(orch, "_current_user_prompt", None))
+                    status, replacement, warning = venus_verify.verify(
+                        messages, verification, full_content, review)
             except StopGeneration:
                 raise
             except Exception:
@@ -370,6 +388,13 @@ def make_stream_api(
                 status, replacement, warning = "erreur", "", "Vérification indisponible."
             draft = full_content
             full_content = replacement or draft
+            if prose and replacement and prose.accepts(draft) and not prose.accepts(replacement):
+                full_content = draft
+                warning = "Révision écartée, elle aurait modifié la longueur demandée."
+            if prose and not prose.accepts(full_content):
+                count = venus_verify.word_count(full_content)
+                expected = str(prose.low) if prose.low == prose.high else f"{prose.low} à {prose.high}"
+                warning = f"{warning} Longueur obtenue de {count} mots pour {expected} demandés.".strip()
             if limit and not venus_verify.structured_output(prompt, full_content):
                 full_content = venus_verify.shorten(full_content, limit)
             logger.info("Contrôle %s %s %.3fs mots=%d→%d plafond=%s", modele, status,
