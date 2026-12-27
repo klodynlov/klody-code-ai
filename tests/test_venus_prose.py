@@ -137,3 +137,11 @@ def test_prose_tools_passthrough():
     stream(messages, tools=[{"type": "function", "function": {"name": "read_file"}}])
     assert create.call_args_list[0].kwargs["messages"] == messages
     assert "extra_headers" not in create.call_args_list[0].kwargs
+
+
+def test_hints_preserve_explicit_constraints():
+    note = "Rédige une note de 310 à 380 mots. Distingue les faits des actions proposées."
+    story = "Écris un conte de 180 à 220 mots qui se termine sur un choix irréversible."
+    assert "Vise 345 mots" in plan(note).hint(note)
+    assert "acte irrévocable" in plan(story).hint(story)
+    assert "irrévocable" not in plan(note).hint(note)

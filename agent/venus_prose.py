@@ -28,7 +28,8 @@ class Plan:
         return (self.low + self.high) // 2
 
     def hint(self, prompt=""):
-        units = max(1, round(self.target / 60))
+        narrative = re.search(r"\b(?:récit|nouvelle|fiction|histoire|conte)\b", prompt, re.I)
+        units = max(1, round(self.target / (75 if narrative else 60)))
         if self.sections:
             per = max(1, round(self.target / (45 * self.sections)))
             units = self.sections * per
@@ -39,10 +40,11 @@ class Plan:
             layout = f"Répartis la rédaction en {units} paragraphes."
         size = round(self.target / units)
         # Les paragraphes courts d'une section produisent des phrases plus brèves.
-        narrative = re.search(r"\b(?:récit|nouvelle|fiction|histoire|conte)\b", prompt, re.I)
-        sentences = max(2, round(size / (14 if narrative and not self.sections else 11)))
+        sentences = max(2, round(size / (18 if narrative and not self.sections else 11)))
         ending = (" Dans la dernière phrase, montre concrètement le dénouement demandé."
                   if narrative and re.search(r"\b(?:termine|finis|conclus|fin|dénouement)\b", prompt, re.I) else "")
+        if ending and re.search(r"\birréversible\b", prompt, re.I):
+            ending += " Le personnage accomplit un acte irrévocable sur la page, sans laisser le choix en suspens."
         return (f"Vise {self.target} mots au total. {layout} "
                 f"Développe chaque paragraphe en {sentences} phrases pour environ {size} mots. "
                 "Chaque paragraphe apporte une idée distincte. Conserve les chiffres fournis tels quels. Livre directement le texte."
