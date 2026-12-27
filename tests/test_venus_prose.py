@@ -100,7 +100,8 @@ def test_small_model_unchanged():
 def test_word_count_authoritative():
     text = sentence(100, "Bonjour")
     answer, calls, events = stream_draft("venus125", [text, '{"avant":"Bonjour la","après":"Ici"}'])
-    assert "mesure 100 mots" in calls[-1].kwargs["messages"][0]["content"]
+    check = calls[-1].kwargs["messages"][1]["content"]
+    assert "Rédige une note." in check and "100 et 120" not in check
     assert answer == text
     assert any("Révision écartée" in e.get("content", "") for e in events)
 
@@ -112,3 +113,27 @@ def test_section_plan_and_feasible_revision():
     text = sentence(195) + "\n\n" + sentence(50) + "\n\n" + sentence(150)
     edit = sentence(115, "Autrement")
     assert edit in revise(note, request, text, lambda _: (edit, None))
+
+
+def test_review_keeps_section_count_and_facts():
+    from agent.venus_prose import review_request
+
+    prompt = "Rédige une note de 450 à 550 mots en 4 sections. 780 colis arrivent à 11 h 30."
+    checked = review_request(prompt)
+    assert "450" not in checked and "550" not in checked
+    assert "4 sections. 780 colis arrivent à 11 h 30." in checked
+
+
+def test_prose_tools_passthrough():
+    client = Mock()
+    text = sentence(105)
+    delta = SimpleNamespace(content=text, tool_calls=None)
+    create = client.chat.completions.create
+    create.return_value = [SimpleNamespace(choices=[SimpleNamespace(delta=delta)], usage=None)]
+    orch = SimpleNamespace(llm=SimpleNamespace(client=client, model="venus125", total_tokens=0))
+    orch.llm.extract_mixed_tool_call = Mock(return_value=(text, None))
+    stream = make_stream_api(orch, lambda _: None, None)
+    messages = [{"role": "user", "content": request}]
+    stream(messages, tools=[{"type": "function", "function": {"name": "read_file"}}])
+    assert create.call_args_list[0].kwargs["messages"] == messages
+    assert "extra_headers" not in create.call_args_list[0].kwargs

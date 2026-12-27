@@ -174,7 +174,7 @@ def make_stream_api(
             if prose:
                 # Ne pas écrire le plan dans l'historique, ni le réutiliser pendant la relecture.
                 params["messages"] = [*messages[:-1], {
-                    **messages[-1], "content": prompt + "\n\n" + prose.hint()}]
+                    **messages[-1], "content": prompt + "\n\n" + prose.hint(prompt)}]
                 params["extra_headers"] = {"X-Klody-Review": "venus125"}
         buffered = venus and bool(limit or (isinstance(prompt, str) and "liv" in prompt.lower().split()))
         full_content = ""
@@ -369,11 +369,6 @@ def make_stream_api(
             started = time.monotonic()
             try:
                 def review(items):
-                    if prose:
-                        # Le modèle estime mal les volumes, même sur son propre texte.
-                        note = (f" Le compteur local mesure {venus_verify.word_count(full_content)} mots. "
-                                "Le logiciel contrôle la longueur. Ne l'estime pas et ne la commente pas.")
-                        items = [{**items[0], "content": items[0]["content"] + note}, *items[1:]]
                     return stream_api(items, silent=True, temperature=0,
                                       max_tokens=256, _modele_repli=modele)
 
@@ -382,8 +377,10 @@ def make_stream_api(
                 if replacement:
                     status, warning = "longueur corrigée", ""
                 else:
+                    verification = (venus_prose.review_request(prompt) if prose
+                                    else getattr(orch, "_current_user_prompt", None))
                     status, replacement, warning = venus_verify.verify(
-                        messages, getattr(orch, "_current_user_prompt", None), full_content, review)
+                        messages, verification, full_content, review)
             except StopGeneration:
                 raise
             except Exception:
