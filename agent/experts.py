@@ -101,6 +101,15 @@ _preload_lock = Lock()
 
 def warm_collaboration() -> None:
     """Préparer le premier modèle pendant la saisie, uniquement sur Core au repos."""
+    _warm({"qwen4", "nano"}, "prepare-collaboration", 15)
+
+
+def warm_venus125() -> None:
+    """Uniquement à la sélection manuelle du profil local 125B."""
+    _warm({"venus125"}, "prepare-venus125", 60)
+
+
+def _warm(required: set[str], endpoint: str, timeout: int) -> None:
     from agent.journal_client import en_tetes
 
     base = config.LLM_BASE_URL.rstrip("/")
@@ -111,14 +120,14 @@ def warm_collaboration() -> None:
         status.raise_for_status()
         state = status.json()
         workers = state["workers"]
-        if (not {"qwen4", "nano"} <= workers.keys() or state["resident_gb"] != 0
+        if (not required <= workers.keys() or state["resident_gb"] != 0 or state.get("gpu_busy")
                 or any(w["running"] or w["inflight"] for w in workers.values())):
             return
         # Core revérifie sous verrou et ne lance aucune génération. Ancien Core → 404 ignoré.
         httpx.post(
-            base[:-3] + "/admin/prepare-collaboration",
+            base[:-3] + "/admin/" + endpoint,
             headers={**en_tetes(), "X-Klody-Source": "system"},
-            timeout=15, trust_env=False,
+            timeout=timeout, trust_env=False,
         ).raise_for_status()
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         return
