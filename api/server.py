@@ -53,7 +53,7 @@ from agent.erreurs_llm import (
     pour_journal,
 )
 from agent.long_term_memory import get_long_term_memory
-from agent.memory import ConversationMemory
+from agent.memory import ConversationMemory, est_relance_interne
 from agent.memory_extractor import etat_extraction, extract_and_save
 from agent.orchestrator import Orchestrator
 from agent.plan_horaire import HourlyPlan
@@ -1189,11 +1189,17 @@ def _extract_memory_bg(messages: list[dict], lt_memory, session_id: str | None =
 
 
 def _export_messages(memory: ConversationMemory) -> list[dict]:
-    """Exporte les messages affichables (sans system/tool)."""
+    """Exporte les messages affichables (sans system/tool ni relances internes).
+
+    Vécu le 2026-12-31 : au rechargement d'une session, « ⚠ Tu as appelé
+    `run_applescript` 8 fois de suite… » s'affichait sous « Vous ». Filtre
+    d'AFFICHAGE seulement : la mémoire garde les relances, le modèle en a besoin.
+    """
     return [
         {"role": m["role"], "content": m["content"]}
         for m in memory.messages
         if m["role"] in ("user", "assistant") and m.get("content")
+        and not est_relance_interne(m)
     ]
 
 

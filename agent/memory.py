@@ -26,6 +26,21 @@ def _message_budget() -> int:
     )
 
 
+def est_relance_interne(message: dict) -> bool:
+    """Consigne écrite par l'orchestrateur, pas par l'utilisateur.
+
+    Les gardes parlent au modèle en rôle `user`, posé directement dans
+    `memory.messages` avec `"timestamp": None` ; `add_message`, seul chemin d'un
+    vrai message, date toujours. On teste cette date et non le texte : une
+    formule recopiée par l'utilisateur ne doit jamais faire disparaître SON
+    message. Clé absente (session d'avant, import) = message gardé : dans le
+    doute, on montre. Vérifié le 2026-12-31 sur les sessions réelles : 150 sans
+    date, toutes des relances ; 806 datés, tous de l'utilisateur.
+    """
+    return (message.get("role") == "user"
+            and "timestamp" in message and message["timestamp"] is None)
+
+
 class ConversationMemory:
     def __init__(self, session_id: str | None = None):
         self.session_id: str = session_id or str(uuid.uuid4())[:8]
